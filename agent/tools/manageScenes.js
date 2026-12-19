@@ -22,7 +22,7 @@ export function manageScenesTool({ gameService }) {
         sceneType: { type: 'string', description: 'menu | level | boss | cutscene | shop | gameover | victory' },
         background: { type: 'string', description: 'background color or image reference' },
         config: { type: 'object', description: 'per-scene config override (e.g. enemy count, time limit)' },
-        order: { type: 'array', description: 'Array of scene ids in desired order (for reorder action)' },
+        order: { type: 'array', items: { type: 'string' }, description: 'Array of scene ids in desired order (for reorder action)' },
         position: { type: 'number', description: 'Index at which to insert the new scene' },
       },
       required: ['gameId', 'action'],
