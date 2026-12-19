@@ -1,4 +1,4 @@
-import { getTemplate } from '../templates/gameTemplates.js';
+import { getTemplate, listGenres } from '../templates/gameTemplates.js';
 import { GameConfigGenerator } from '../providers/gameConfigGenerator.js';
 
 export function createGameTool({ gameService, provider } = {}) {
@@ -10,7 +10,7 @@ export function createGameTool({ gameService, provider } = {}) {
       type: 'object',
       properties: {
         name: { type: 'string', description: '游戏名称' },
-        genre: { type: 'string', description: '游戏类型：shooter/adventure/rpg/puzzle/battle/racing/simulation/platformer/tower/snake/breakout/maze/rhythm' },
+        genre: { type: 'string', enum: listGenres().map(({ key }) => key), description: '游戏类型' },
         description: { type: 'string', description: '游戏描述（用于让 LLM 生成专属参数）' },
       },
     },
