@@ -30,14 +30,14 @@ export const PLAYBOOKS = [
     key: 'ship',
     label: '发布验收',
     icon: '🚀',
-    description: '脚本检查 → 调试 → 无障碍审查 → 导出可玩版 → 发布',
+    description: '脚本检查 → 调试 → 无障碍审查 → 自动试玩 → 导出可玩版（保持草稿）',
     triggers: [/(?:上线检查|发布检查|验收|可以发布|能不能发布|准备好上线|准备上线|发布前)/],
     steps: [
       { tool: 'lint_scripts', label: '脚本检查' },
       { tool: 'debug_game', label: '运行调试' },
       { tool: 'audit_accessibility', label: '无障碍审查' },
+      { tool: 'play_test', label: '自动试玩' },
       { tool: 'build_playable', label: '导出可玩版' },
-      { tool: 'publish_game', label: '发布上线' },
     ],
   },
   {
