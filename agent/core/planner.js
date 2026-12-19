@@ -37,6 +37,7 @@ import { resolvePlaybook } from './playbooks.js';
 export class TaskPlanner {
   constructor() {
     this.intentRules = [
+      { name: 'compare_feel', pattern: /一局三变|手感对比|对比.{0,6}手感|比较.{0,6}手感|compare feel/i, args: ['gameId'] },
       // ---- CRUD & meta info first - user intent to CREATE is never ambiguous,
       // and ordering create_game BEFORE apply_style_theme avoids Sakura-themed
       // names from being misclassified as style requests (e.g. "创建视觉小说樱花之约").
@@ -49,7 +50,7 @@ export class TaskPlanner {
       // The trailing game-id guard keeps "生成配乐 game#xxx" from being read as
       // a create request just because the literal word "game" appears in the ID.
       { name: 'create_game', pattern: /(创建|生成|做|create|build|make|新建|开发|设计一款).{0,20}(?:游戏|game)(?!#)/i, args: ['name', 'genre'] },
-      { name: 'delete_game', pattern: /(删除.*游戏|移除|destroy|delete|remove|drop|清空.*作品|不要了|删掉.*游戏)/i, args: ['gameId', 'confirm'] },
+      { name: 'delete_game', pattern: /(确认删除\s*game#|删除.*游戏|移除|destroy|delete|remove|drop|清空.*作品|不要了|删掉.*游戏)/i, args: ['gameId', 'confirm'] },
       // Undo / redo (BEFORE version_history so "撤销/重做" doesn't get caught
       // by the version-snapshot "回滚" keyword). Undo/redo is about immediate
       // action revert, while version_history is for labeled checkpoint rollback.
@@ -325,7 +326,7 @@ export class TaskPlanner {
       'remix_game', 'export_game', 'screenshot_game',
       'game_analytics', 'version_history',
       'edit_config_field', 'edit_script', 'manage_npc', 'manage_asset',
-      'play_test', 'ai_suggest',
+      'play_test', 'compare_feel', 'ai_suggest',
       'manage_achievements', 'manage_scenes', 'manage_leaderboard',
       'translate_game', 'balance_game', 'manage_audio', 'generate_story',
       'profile_game', 'lint_scripts', 'control_runtime',
