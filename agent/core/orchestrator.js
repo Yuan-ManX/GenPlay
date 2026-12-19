@@ -1,3 +1,4 @@
+import { runPi } from './piRuntime.js';
 import { MemoryStore } from './memory.js';
 import { ArtifactMemory } from './artifactMemory.js';
 import { SelfReflector } from './reflector.js';
@@ -87,6 +88,7 @@ export class AgentOrchestrator {
     // the user can ask "why did you do X" and get an auditable answer.
     this.lastIntents = new Map();
     this.lastTraces = new Map();
+    this.activeSessions = new Set();
   }
 
   /**
@@ -129,7 +131,6 @@ export class AgentOrchestrator {
       'You have tool-calling capability. Analyze the user intent and pick the BEST single tool to call at each step.',
       'Think step by step. If a task needs multiple steps, do one tool call then synthesize the next action.',
       'Response requirements: structured, concise, reference tool outputs. When no tool fits, chat naturally.',
-      'IMPORTANT: When editing games, always use the editor_actions to emit control signals so the frontend studio reflects the changes live.',
       'Use creative_ideate when user wants inspiration. Use rapid_iterate when the user asks to polish/improve/iterate a game in one shot.',
     ].join('\n');
   }
@@ -237,11 +238,26 @@ export class AgentOrchestrator {
    * This lets the SSE endpoint stream the agent's reasoning to the frontend
    * without refactoring the loop into an async generator.
    */
-  async handleMessage({ sessionId, message, context = {}, onEvent }) {
+  async handleMessage(request) {
+    const { sessionId } = request;
+    if (typeof request.message !== 'string' || !request.message.trim()) throw new Error('消息不能为空');
+    if (this.activeSessions.has(sessionId)) throw new Error('当前会话仍在处理中');
+    this.activeSessions.add(sessionId);
+    try {
+      return await this._handleMessage(request);
+    } finally {
+      this.activeSessions.delete(sessionId);
+    }
+  }
+
+  async _handleMessage({ sessionId, message, context = {}, onEvent, signal, selectedGameId }) {
     const emit = typeof onEvent === 'function' ? onEvent : null;
+    // Pass chat policy separately from model-supplied arguments.
+    context = { ...context, chatMessage: message };
     const history = this.memory.get(sessionId);
     const session = this.memory.getSession(sessionId);
-    const focusGameId = this.detectFocusGameId(session);
+    const focusGameId = typeof selectedGameId === 'string' && selectedGameId
+      ? selectedGameId : this.detectFocusGameId(session);
 
     // Multi-turn plan detection: when the user opens a long-horizon goal
     // (e.g. "创建游戏然后加主题然后发布"), capture the plan so each
@@ -271,11 +287,27 @@ export class AgentOrchestrator {
       return await this._landParkedBlueprint({ sessionId, message, parked: parkedBp, context, emit });
     }
 
+    if (this.provider.enabled && !resumed) {
+      const game = focusGameId && this.gameService ? await this.gameService.getById(focusGameId) : null;
+      const systemPrompt = this.buildSystemPrompt({
+        summary: session.summary, currentGameId: focusGameId, availableGenres: ALL_GENRES,
+        planStatus: this.planMemory.statusLine(sessionId), game,
+      });
+      const turn = await runPi(this, { message, sessionId, context, emit, history, focusGameId, systemPrompt, signal });
+      return this.finishMessage({ ...turn, sessionId, message, emit, signal, runtime: 'pi' });
+    }
+
     // Fast path intent detection
     const ruleIntent = resumed
       ? { name: pending.toolName, tool: pending.toolName, args: { ...pending.args, gameId: resumed } }
       : this.planner.detectIntent(message, history);
     const toolName = ruleIntent.tool || ruleIntent.name;
+
+    const hasExplicitId = /(?:game|游戏)[:\s#_-]*[a-zA-Z0-9_-]{6,}|#[a-zA-Z0-9_-]{4,}/i.test(message);
+    if (!resumed && focusGameId && this.toolNeedsGameId(toolName) &&
+        (!ruleIntent.args?.gameId || (selectedGameId && !hasExplicitId))) {
+      ruleIntent.args = { ...ruleIntent.args, gameId: focusGameId };
+    }
 
     // Clarification trigger: a game-targeted tool was detected but no target
     // can be inferred from the message or the session focus. Ask once instead
@@ -335,11 +367,10 @@ export class AgentOrchestrator {
       this.artifactMemory?.recordToolUsage?.(first.name, first.args);
       if (r.gameId) {
         ruleIntent.args.gameId = r.gameId;
-        this.recordIntentGameId(sessionId, ruleIntent, r.gameId);
       }
     }
 
-    // Reasoning loop bootstrap
+    // Context for the local fallback picker
     const toolSchemas = this.tools.describe();
     let loopCount = 0;
     const loopHistory = history.slice();
@@ -378,7 +409,6 @@ export class AgentOrchestrator {
       this.artifactMemory?.recordToolUsage?.(extra.name, nextArgs);
       if (r.gameId && intent?.args) {
         intent.args.gameId = r.gameId;
-        this.recordIntentGameId(sessionId, intent, r.gameId);
       }
       loopHistory.push({
         role: 'assistant',
@@ -386,7 +416,7 @@ export class AgentOrchestrator {
       });
     }
 
-    // LLM reasoning loop
+    // Local fallback picks up requests missed by the intent rules.
     let consecutiveFailures = 0;
     while (loopCount < this.maxSteps) {
       loopCount++;
@@ -394,6 +424,7 @@ export class AgentOrchestrator {
         const last = toolResults[toolResults.length - 1];
         const hasCompoundRemainder = this.isCompoundIntent(message, '') &&
           !this._allCompoundBucketsCovered(message, toolResults.map((t) => t.tool));
+        if (['run_playbook', 'delete_game', 'publish_game'].includes(last.tool)) break;
         if (last.result.ok && !hasCompoundRemainder && (
             this.isSufficientResult(last.tool, last.result) ||
             ['tweak_params','apply_style_theme','apply_scenario','view_code','debug_with_diffs','publish_game','describe_game','debug_game','run_game','creative_ideate','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','ai_suggest','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation'].includes(last.tool))) {
@@ -458,7 +489,6 @@ export class AgentOrchestrator {
 
       if (r.gameId && intent?.args) {
         intent.args.gameId = r.gameId;
-        this.recordIntentGameId(sessionId, intent, r.gameId);
       }
 
       loopHistory.push({
@@ -467,22 +497,6 @@ export class AgentOrchestrator {
       });
 
       if (r.ok && this.isSufficientResult(nextTool, r)) break;
-    }
-
-    // ---- Park crew blueprint for one-shot landing ----
-    // A dispatch_crew result that produced a blueprint but did not auto-apply
-    // is parked per-session, so the next short confirmation message can land
-    // it exactly as previewed (see _landParkedBlueprint).
-    const crewRun = toolResults.find((t) => t.tool === 'dispatch_crew' && t.result.ok && t.result.blueprint);
-    if (crewRun && !crewRun.result.applied) {
-      this.pendingBlueprints.set(sessionId, {
-        blueprint: crewRun.result.blueprint,
-        genre: crewRun.result.genre || crewRun.result.blueprint.genre || null,
-        brief: message,
-        parkedAt: Date.now(),
-      });
-    } else if (crewRun?.result?.applied) {
-      this.pendingBlueprints.delete(sessionId);
     }
 
     // ---- Step 3: Self-reflection critique (optional rapid-iteration follow-up) ----
@@ -519,6 +533,32 @@ export class AgentOrchestrator {
       } catch (_) { /* skip critique if fails */ }
     }
 
+    const reply = this.synthesizeReply({
+      userMessage: message, intent, toolResults, critique,
+      fallbackHistory: loopHistory.slice(-8), sessionSummary: session.summary, sessionId,
+    });
+    return this.finishMessage({ sessionId, message, emit, intent, toolResults, editorActions,
+      lastGameId, gameSnap, critique, reply, signal, runtime: 'rules' });
+  }
+
+  async finishMessage({ sessionId, message, emit, signal, intent, toolResults, editorActions,
+    lastGameId, gameSnap, critique = null, reply, runtime }) {
+    // ---- Park crew blueprint for one-shot landing ----
+    // A dispatch_crew result that produced a blueprint but did not auto-apply
+    // is parked per-session, so the next short confirmation message can land
+    // it exactly as previewed (see _landParkedBlueprint).
+    const crewRun = toolResults.find((t) => t.tool === 'dispatch_crew' && t.result.ok && t.result.blueprint);
+    if (crewRun && !crewRun.result.applied) {
+      this.pendingBlueprints.set(sessionId, {
+        blueprint: crewRun.result.blueprint,
+        genre: crewRun.result.genre || crewRun.result.blueprint.genre || null,
+        brief: message,
+        parkedAt: Date.now(),
+      });
+    } else if (crewRun?.result?.applied) {
+      this.pendingBlueprints.delete(sessionId);
+    }
+
     // ---- Step 4: Artifact memory persistence ----
     if (gameSnap) {
       this.artifactMemory.recordGame(gameSnap, [gameSnap.genre]);
@@ -526,54 +566,29 @@ export class AgentOrchestrator {
       if (gameSnap.scenario) this.artifactMemory.recordScenario(gameSnap.scenario, gameSnap.id);
     }
 
-    // ---- Step 5: Synthesize reply ----
-    // When an LLM is configured, stream the synthesized reply token-by-token
-    // so the frontend renders progressively. Otherwise fall back to the
-    // synchronous rule-based synthesizer.
-    let reply = '';
-    if (this.provider?.enabled && emit) {
-      const promptCtx = {
-        userMessage: message,
-        intent,
-        toolResults,
-        critique,
-        fallbackHistory: loopHistory.slice(-8),
-        sessionSummary: session.summary,
-        sessionId,
-      };
-      const sys = this._buildReplySystemPrompt(promptCtx);
-      const toolDigest = this._toolDigest(toolResults, critique);
-      try {
-        reply = await this.provider.chatStream({
-          systemPrompt: sys,
-          history: loopHistory.slice(-8),
-          userMessage: `${message}\n\n[Tool Outputs]\n${toolDigest}`,
-          temperature: 0.6,
-          onToken: (chunk) => emit({ type: 'reply_token', chunk }),
-        });
-        // Ensure non-empty reply; fall through to synthesizer if LLM returned nothing.
-        if (!reply || !reply.trim()) reply = this.synthesizeReply(promptCtx);
-      } catch (_) {
-        reply = this.synthesizeReply(promptCtx);
-      }
-    } else {
-      reply = this.synthesizeReply({
-        userMessage: message,
-        intent,
-        toolResults,
-        critique,
-        fallbackHistory: loopHistory.slice(-8),
-        sessionSummary: session.summary,
-        sessionId,
-      });
+    // A bounded local check also covers offline creation and models that skip verification.
+    const created = toolResults.findLastIndex(({ tool, result }) => result.ok &&
+      (['create_game', 'remix_game', 'generate_game_template'].includes(tool) || (tool === 'dispatch_crew' && result.applied)) &&
+      (result.game?.id || result.gameId) === lastGameId);
+    if (created >= 0 && lastGameId && !signal?.aborted && this.tools.has('play_test') &&
+        !toolResults.slice(created + 1).some(t => t.tool === 'play_test' || t.tool === 'delete_game')) {
+      const args = { gameId: lastGameId, duration: 3, seed: 42 };
+      emit?.({ type: 'tool_start', tool: 'play_test', args });
+      const result = await this.runTool('play_test', args, {}, sessionId);
+      toolResults.push({ tool: 'play_test', result });
+      emit?.({ type: 'tool_end', tool: 'play_test', ok: result.ok, summary: result.error || result.summary });
+      for (const action of result.editorActions || []) editorActions.push({ ...action, background: true });
+      reply += '\n\n' + (result.error || result.summary);
+      if (result.issues?.length) reply += '\n' + result.issues.join('，');
     }
+
     if (emit) emit({ type: 'reply', reply });
 
     // Persist the decision trace for agent_explain introspection.
     this._recordTrace(sessionId, message, intent, toolResults);
 
     const toolTrace = toolResults.map((t) => ({ tool: t.tool, ok: t.result.ok }));
-    const meta = { intent, toolTrace, editorActions };
+    const meta = { intent, toolTrace, editorActions, runtime };
     if (lastGameId) meta.currentGameId = lastGameId;
     if (critique) meta.critique = { score: critique.score, issues: critique.issues.length };
 
@@ -581,7 +596,7 @@ export class AgentOrchestrator {
     this.memory.push(sessionId, { role: 'assistant', content: reply, meta });
 
     const topLevel = {
-      sessionId, reply, intent, toolTrace, toolResults, editorActions,
+      sessionId, runtime, reply, intent, toolTrace, toolResults, editorActions,
       currentGameId: lastGameId, critique, done: true,
     };
     for (const t of toolResults) {
@@ -609,7 +624,7 @@ export class AgentOrchestrator {
       if (r.sourceTitle) topLevel.remixSourceTitle = r.sourceTitle;
       // New tool outputs: suggestions, playtest report, script diff, field edit
       if (r.suggestions) topLevel.suggestions = r.suggestions;
-      if (r.score !== undefined && r.duration !== undefined) topLevel.playtest = { score: r.score, deaths: r.deaths, duration: r.duration, events: r.events, issues: r.issues };
+      if (t.tool === 'play_test') topLevel.playtest = r.editorActions?.[0]?.payload;
       if (r.diff) topLevel.diff = r.diff;
       if (r.path !== undefined) topLevel.configField = { path: r.path, before: r.before, after: r.after };
     }
@@ -625,11 +640,26 @@ export class AgentOrchestrator {
       const fixedCall = repairToolCall(toolName, args, this.tools);
       toolName = fixedCall.name;
       args = fixedCall.args;
+      const { chatMessage, ...toolContext } = context || {};
+      if (chatMessage !== undefined) {
+        if (toolName === 'delete_game') {
+          const target = chatMessage.match(/^(?:确认删除(?:游戏)?|confirm delete(?: game)?)\s*(?:game#|#)?([\w-]+)\s*$/i);
+          if (!target || target[1] !== args.gameId) {
+            return { ok: false, error: '删除不可撤销。请发送「确认删除 game#目标ID」' };
+          }
+          args.confirm = true;
+        }
+        if (toolName === 'publish_game' && (!/(发布|上线|分享|publish|deploy)/i.test(chatMessage)
+          || /(验收|发布前|检查|能否|能不能|是否|不要|暂不|不发布|别发布|[?？]|do not|don.t|before publish|check|ready)/i.test(chatMessage))) {
+          return { ok: false, error: '本次未确认发布，游戏保留当前状态' };
+        }
+      }
 
       // Capture undo snapshot before modifying tools so the user can revert.
       // Skips undo_redo itself (it manages the stack) and create_game (no
       // prior state to snapshot). Uses the game id from args or the session's
       // focus game to fetch the current state.
+      let snapshot;
       if (MODIFYING_TOOLS.has(toolName) && toolName !== 'create_game') {
         const gid = args?.gameId || this.detectFocusGameId(this.memory.getSession(sessionId));
         if (gid && this.gameService) {
@@ -640,12 +670,12 @@ export class AgentOrchestrator {
               clone.__label = toolName;
               clone.__action = toolName;
               clone.__ts = Date.now();
-              this.undoManager.pushSnapshot(gid, clone);
+              snapshot = { gid, clone };
             }
           } catch (_) { /* snapshot failure should not block the tool */ }
         }
       }
-      const raw = await this.tools.invoke(toolName, args, { ...context, sessionId });
+      const raw = await this.tools.invoke(toolName, args, { ...toolContext, sessionId });
       if (!raw || typeof raw !== 'object') {
         return { ok: false, error: 'Tool returned invalid shape', summary: `Failed ${toolName}` };
       }
@@ -653,6 +683,7 @@ export class AgentOrchestrator {
       if (!raw.summary) raw.summary = raw.ok ? `Executed ${toolName}` : `${toolName} failed`;
       // Mark the corresponding step in any active multi-turn plan as completed
       // so the plan tracker reflects progress across turns.
+      if (raw.ok && snapshot && !raw.readOnly) this.undoManager.pushSnapshot(snapshot.gid, snapshot.clone);
       if (raw.ok) this.planMemory?.markStepCompleted(sessionId, toolName);
       return raw;
     } catch (err) {
@@ -795,13 +826,6 @@ export class AgentOrchestrator {
     const lastGameId = r.gameId || gameSnap?.id || null;
 
     this.artifactMemory?.recordToolUsage?.('dispatch_crew', intent.args);
-    if (gameSnap) {
-      this.artifactMemory.recordGame(gameSnap, [gameSnap.genre]);
-      if (gameSnap.theme) this.artifactMemory.recordTheme(gameSnap.theme, gameSnap.id);
-      if (gameSnap.scenario) this.artifactMemory.recordScenario(gameSnap.scenario, gameSnap.id);
-    }
-    if (r.gameId) this.recordIntentGameId(sessionId, intent, r.gameId);
-
     const session = this.memory.getSession(sessionId);
     const reply = this.synthesizeReply({
       userMessage: message,
@@ -812,25 +836,8 @@ export class AgentOrchestrator {
       sessionSummary: session?.summary,
       sessionId,
     });
-    if (emit) emit({ type: 'reply', reply });
-    this._recordTrace(sessionId, message, intent, toolResults);
-
-    const meta = { intent, toolTrace: [{ tool: 'dispatch_crew', ok: r.ok }], editorActions };
-    if (lastGameId) meta.currentGameId = lastGameId;
-    this.memory.push(sessionId, { role: 'user', content: message });
-    this.memory.push(sessionId, { role: 'assistant', content: reply, meta });
-
-    const topLevel = {
-      sessionId, reply, intent,
-      toolTrace: meta.toolTrace, toolResults, editorActions,
-      currentGameId: lastGameId, critique: null, done: true,
-    };
-    if (gameSnap) topLevel.game = gameSnap;
-    if (r.blueprint) topLevel.blueprint = r.blueprint;
-    if (r.specialists) topLevel.specialists = r.specialists;
-    if (r.applied) topLevel.crewApplied = r.applied;
-    if (emit) emit({ type: 'done', result: topLevel });
-    return topLevel;
+    return this.finishMessage({ sessionId, message, emit, intent, toolResults, editorActions,
+      gameSnap, lastGameId, reply, runtime: 'rules' });
   }
 
   argsProgressed(next, prev) {
@@ -912,7 +919,7 @@ export class AgentOrchestrator {
     // Read-only lookups should not fan out into mutating extras. A recall
     // query that mentions a theme keyword ("我们之前聊过的赛博朋克") must stay
     // a recall instead of also trying to restyle the current game.
-    if (currentTool === 'recall_memory' || currentTool === 'list_games' || currentTool === 'manage_community') return [];
+    if (currentTool === 'run_playbook' || currentTool === 'recall_memory' || currentTool === 'list_games' || currentTool === 'manage_community') return [];
     const buckets = this._intentBuckets();
     const out = [];
     const seen = new Set(currentTool ? [currentTool] : []);
@@ -974,74 +981,6 @@ export class AgentOrchestrator {
       else args.enemySpeed = Number(v);
     }
     return args;
-  }
-
-  recordIntentGameId(sessionId, intent, gameId) {
-    const s = this.memory.sessions?.get(sessionId);
-    if (!s || !s.intents?.length) return;
-    const last = s.intents[s.intents.length - 1];
-    last.gameId = gameId;
-  }
-
-  /**
-   * System prompt for the LLM-powered streaming reply synthesizer.
-   * Instructs the model to weave tool outputs into a concise, natural
-   * Chinese reply that references what was accomplished and suggests
-   * concrete next steps.
-   */
-  _buildReplySystemPrompt({ intent, critique, sessionSummary }) {
-    const parts = [
-      this.systemPrompt,
-      'You are now writing the final user-facing reply for this turn.',
-      'Rules:',
-      '- Reply in concise, natural Chinese (简体中文) unless the user spoke English.',
-      '- Summarize what was accomplished by referencing the tool outputs below.',
-      '- Do NOT fabricate results. If a tool failed, acknowledge it briefly.',
-      '- End with 1-3 concrete next-step suggestions the user can pick.',
-      '- Keep the reply under 200 Chinese characters unless the user asked for detail.',
-    ];
-    if (intent?.name) parts.push(`Detected intent: ${intent.name}`);
-    if (sessionSummary) parts.push(`[Session Memory] ${sessionSummary}`);
-    if (critique?.score != null) {
-      parts.push(`[Self-Check] score=${critique.score.toFixed(2)}; ${critique.summary || ''}`);
-      if (critique.issues?.length) {
-        parts.push('Issues to mention: ' + critique.issues.slice(0, 3).map((i) => i.suggestion).join('; '));
-      }
-    }
-    return parts.join('\n');
-  }
-
-  /**
-   * Build a compact text digest of tool results for the LLM reply prompt.
-   * Each tool contributes its name, status, and summary. Crew blueprints
-   * and critiques are included so the model can describe them.
-   */
-  _toolDigest(toolResults, critique) {
-    const lines = [];
-    for (const t of toolResults) {
-      const r = t.result;
-      const status = r.ok ? 'OK' : 'FAIL';
-      const summ = r.summary || r.error || '';
-      lines.push(`- ${t.tool} [${status}]: ${summ}`);
-      if (t.tool === 'dispatch_crew' && r.blueprint) {
-        const bp = r.blueprint;
-        lines.push(`  Blueprint: "${bp.title}" (${bp.genre || '?'})`);
-        if (bp.narrative?.scenarioKey) lines.push(`  Narrative: ${bp.narrative.summary || bp.narrative.scenarioKey}`);
-        if (bp.visual?.themeKey) lines.push(`  Visual: ${bp.visual.themeKey}`);
-        if (bp.mechanics?.summary) lines.push(`  Mechanics: ${bp.mechanics.summary}`);
-        if (bp.critique?.score != null) lines.push(`  Critique: ${bp.critique.score.toFixed(2)}/1.00`);
-      }
-      if (t.tool === 'remix_game' && r.sourceTitle) {
-        lines.push(`  Remixed from: ${r.sourceTitle}`);
-      }
-    }
-    if (critique?.issues?.length) {
-      lines.push('', '[Self-Check Issues]');
-      for (const iss of critique.issues.slice(0, 4)) {
-        lines.push(`- [${iss.severity}] ${iss.suggestion}`);
-      }
-    }
-    return lines.join('\n');
   }
 
   synthesizeReply({ userMessage, intent, toolResults, critique, fallbackHistory, sessionSummary, sessionId }) {
