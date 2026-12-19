@@ -64,7 +64,7 @@ export class MemoryStore {
     s.messages.push(record);
     s.updatedAt = now;
     if (entry.meta?.intent?.name) {
-      s.intents.push({ name: entry.meta.intent.name, at: new Date(now).toISOString() });
+      s.intents.push({ name: entry.meta.intent.name, gameId: entry.meta.currentGameId, at: new Date(now).toISOString() });
     }
     // Compress older turns once the conversation grows past the threshold.
     if (s.messages.length > this.summarizeThreshold * 2) {
