@@ -26,7 +26,7 @@ export function manageAudioTool({ gameService }) {
         volume: { type: 'number', description: '0.0 - 1.0' },
         loop: { type: 'boolean' },
         prompt: { type: 'string', description: 'AI generation prompt for the audio asset' },
-        order: { type: 'array', description: 'Array of entry ids in desired order (reorder action)' },
+        order: { type: 'array', items: { type: 'string' }, description: 'Array of entry ids in desired order (reorder action)' },
       },
       required: ['gameId', 'action'],
     },
