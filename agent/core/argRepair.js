@@ -123,8 +123,9 @@ export function repairToolName(name, registry) {
 
 function coerce(value, type) {
   if (value === null || value === undefined) return value;
-  if (type === 'number' && typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
-    return Number(value);
+  if ((type === 'number' || type === 'integer') && typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (type === 'integer' ? Number.isSafeInteger(parsed) : Number.isFinite(parsed)) return parsed;
   }
   if (type === 'boolean' && typeof value === 'string' && /^(true|false)$/i.test(value.trim())) {
     return value.trim().toLowerCase() === 'true';
@@ -184,7 +185,7 @@ export function repairArgs(toolName, parameters, args = {}) {
       repairs.push({ kind: 'drop', from: key, to: target });
     } else {
       // Unknown keys are preserved so tools with extra context still work.
-      repaired[key] = value;
+      Object.defineProperty(repaired, key, { value, writable:true, enumerable:true, configurable:true });
     }
   }
 
