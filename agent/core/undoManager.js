@@ -1,7 +1,7 @@
 /**
  * UndoManager - Per-game snapshot stack for undo/redo support.
- * Holds a bounded stack of game state snapshots. The orchestrator pushes a
- * snapshot BEFORE executing any modifying tool so the user can revert.
+ * The orchestrator captures a snapshot before an edit and commits it to
+ * the bounded stack only after the write succeeds.
  *
  * Snapshots are deep clones of the game object at the moment before a change.
  * The manager keeps `past` and `future` stacks; undo moves current → future,
@@ -28,8 +28,7 @@ export class UndoManager {
 
   /**
    * Push a pre-change snapshot onto the past stack and clear the future
-   * (any new action invalidates the redo branch). Called by the orchestrator
-   * right before a modifying tool runs.
+   * (any new action invalidates the redo branch).
    */
   pushSnapshot(gameId, snapshot) {
     if (!gameId || !snapshot) return;
@@ -77,7 +76,10 @@ export class UndoManager {
    * snapshot so the undo branch stays valid).
    */
   pushPast(gameId, snapshot) {
-    this.pushSnapshot(gameId, snapshot);
+    if (!gameId || !snapshot) return;
+    const s = this._get(gameId);
+    s.past.push(snapshot);
+    if (s.past.length > MAX_STACK) s.past.shift();
   }
 
   peek(gameId) {
@@ -131,7 +133,7 @@ export const MODIFYING_TOOLS = new Set([
   'manage_scenes', 'manage_leaderboard', 'edit_node_graph',
   'install_snippet', 'rapid_iterate', 'debug_with_diffs',
   'balance_game', 'translate_game', 'generate_story',
-  'design_progression', 'generate_game_template', 'generate_tutorial',
+  'design_progression', 'generate_tutorial',
   'compose_music', 'generate_dialogue_tree',
   'manage_vfx', 'manage_environment', 'configure_physics',
   'manage_quests', 'manage_economy', 'configure_controls',

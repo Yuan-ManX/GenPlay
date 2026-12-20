@@ -1,4 +1,8 @@
-import { runPi } from './piRuntime.js';
+import { greeting, studioGuide } from './studioGuide.js';
+import { asksForEcho, asksForPlayAdvice, asksForReview, extractTweakInline } from './planner.js';
+import { runtime, toolLabel } from '../../shared/genplay.js';
+import { createGenPlayTurn, runOnlineTurn } from './genplayRuntime.js';
+import { runCreationPlan } from './creationPlan.js';
 import { MemoryStore } from './memory.js';
 import { ArtifactMemory } from './artifactMemory.js';
 import { SelfReflector } from './reflector.js';
@@ -14,41 +18,15 @@ const ALL_GENRES = listGenres().map((g) => g.key);
 // ("生成配乐", "生成剧情", "生成资产"...). Messages routed to these must not be
 // re-prioritized into create_game just because they contain 生成/创建.
 const CONTENT_GENERATION_TOOLS = new Set([
-  'compose_music', 'manage_audio', 'generate_story', 'generate_dialogue_tree',
+  'weave_world', 'compare_feel', 'compose_music', 'manage_audio', 'generate_story', 'generate_dialogue_tree',
   'generate_asset', 'generate_npc', 'generate_tutorial', 'generate_config',
   'procedural_level', 'design_progression', 'edit_script', 'build_playable',
 ]);
 
-// Human-readable labels used when asking the user to clarify which game a
-// game-targeted tool should run on.
-const TOOL_ACTION_LABELS = {
-  tweak_params: '调整参数', publish_game: '发布上线', run_game: '运行试玩',
-  debug_game: '调试', edit_game: '编辑', describe_game: '查看详情',
-  apply_style_theme: '应用主题', apply_scenario: '应用剧情', view_code: '查看代码',
-  debug_with_diffs: '深度调试', procedural_level: '生成关卡', generate_asset: '生成资源',
-  generate_npc: '生成 NPC', configure_game_meta: '配置元信息', rapid_iterate: '快速迭代',
-  save_game: '保存', delete_game: '删除', update_basic_info: '修改基本信息',
-  export_game: '导出', screenshot_game: '截图', game_analytics: '分析数据',
-  version_history: '版本管理', edit_config_field: '修改字段', edit_script: '生成脚本',
-  manage_npc: '管理 NPC', manage_asset: '管理资源', play_test: '自动试玩',
-  ai_suggest: '智能建议', manage_achievements: '管理成就', manage_scenes: '管理场景',
-  manage_leaderboard: '管理排行榜', translate_game: '翻译', balance_game: '平衡数值',
-  manage_audio: '管理音频', generate_story: '生成剧情', profile_game: '性能分析',
-  lint_scripts: '检查脚本', control_runtime: '运行时控制', audit_accessibility: '无障碍审查',
-  design_progression: '设计成长线', checkpoint_state: '检查点', analyze_fun_factor: '趣味性分析',
-  generate_tutorial: '生成教程', undo_redo: '撤销/重做', compose_music: '作曲',
-  generate_dialogue_tree: '生成对话树', build_playable: '导出可玩版',
-  manage_vfx: '管理特效', manage_environment: '管理环境', configure_physics: '配置物理',
-  manage_quests: '管理任务', manage_economy: '管理经济', configure_controls: '配置操控',
-  configure_presentation: '配置呈现', generate_config: '生成配置', install_snippet: '安装片段',
-  edit_node_graph: '编辑节点图', remix_game: '复刻', run_playbook: '执行创作剧本',
-};
-
 /**
  * AgentOrchestrator v2
  * End-to-end reasoning pipeline for GenPlay Agent:
- *   Rule fast-path → Compound intent plan → LLM tool-usage reasoning loop
- *   → Self-reflection critique → Optional rapid-iteration follow-ups
+ *   Online or local plan → GenPlay tool execution → Engine verification
  *   → Session memory persist + Artifact memory persist + Structured reply
  *
  * Editor action signals flow through every tool and are forwarded to the
@@ -89,6 +67,7 @@ export class AgentOrchestrator {
     this.lastIntents = new Map();
     this.lastTraces = new Map();
     this.activeSessions = new Set();
+    this.writingGames = new Set();
   }
 
   /**
@@ -103,7 +82,7 @@ export class AgentOrchestrator {
    * Shape: { steps: [{ tool, ok, summary, error, durationMs }], message, startedAt }
    */
   getLastTrace(sessionId) {
-    return this.lastTraces.get(sessionId) || null;
+    return this.lastTraces.get(sessionId) || this.memory.get(sessionId).findLast(m=>m.meta?.activity)?.meta.activity || null;
   }
 
   /**
@@ -111,6 +90,8 @@ export class AgentOrchestrator {
    * so agent_explain can surface it on the next turn.
    */
   _recordTrace(sessionId, message, intent, toolResults) {
+    const previous = this.getLastTrace(sessionId);
+    if (previous && (!toolResults.length || toolResults.every(t=>t.tool==='agent_explain'))) return;
     this.lastIntents.set(sessionId, intent ? JSON.parse(JSON.stringify(intent)) : null);
     this.lastTraces.set(sessionId, {
       message,
@@ -118,19 +99,18 @@ export class AgentOrchestrator {
       steps: toolResults.map((t) => ({
         tool: t.tool,
         ok: !!t.result.ok,
-        summary: t.result.summary || null,
-        error: t.result.error || null,
+        summary: String(t.result.summary || '').slice(0,280),
+        error: String(t.result.error || '').slice(0,200),
+        durationMs:t.durationMs, background:!!t.background,
       })),
     });
   }
 
   defaultSystemPrompt() {
     return [
-      'You are GenPlay, an AI-native game creation and editing agent.',
-      'You help users: create games from scratch, edit game logic & parameters, debug & run tests, generate configs, style themes, design NPCs/levels/assets, publish games and iterate rapidly.',
-      'You have tool-calling capability. Analyze the user intent and pick the BEST single tool to call at each step.',
-      'Think step by step. If a task needs multiple steps, do one tool call then synthesize the next action.',
-      'Response requirements: structured, concise, reference tool outputs. When no tool fits, chat naturally.',
+      'You are GenPlay Agent, the game creation assistant in GenPlay. Help the creator turn an idea into a playable moment and a play session into their next design decision.',
+      'Give new worlds their own names, rules and sensory details. Explain the player action, its consequence and how to try it. Keep framework names, product comparisons and tool identifiers out of creative replies.',
+      'Choose the most relevant tool for the current step. Wait for results before planning dependent edits. Separate measured outcomes from suggestions and leave creative choices to the player.',
       'Use creative_ideate when user wants inspiration. Use rapid_iterate when the user asks to polish/improve/iterate a game in one shot.',
     ].join('\n');
   }
@@ -250,7 +230,7 @@ export class AgentOrchestrator {
     }
   }
 
-  async _handleMessage({ sessionId, message, context = {}, onEvent, signal, selectedGameId }) {
+  async _handleMessage({ sessionId, message, context = {}, onEvent, signal, selectedGameId, planId }) {
     const emit = typeof onEvent === 'function' ? onEvent : null;
     // Pass chat policy separately from model-supplied arguments.
     context = { ...context, chatMessage: message };
@@ -259,12 +239,10 @@ export class AgentOrchestrator {
     const focusGameId = typeof selectedGameId === 'string' && selectedGameId
       ? selectedGameId : this.detectFocusGameId(session);
 
-    // Multi-turn plan detection: when the user opens a long-horizon goal
-    // (e.g. "创建游戏然后加主题然后发布"), capture the plan so each
-    // subsequent turn knows which step is pending.
-    const detectedPlan = this.planMemory.detectPlan(sessionId, message);
-    if (detectedPlan && emit) {
-      emit({ type: 'plan_detected', plan: { id: detectedPlan.id, steps: detectedPlan.steps.map((s) => s.label) } });
+    const planned = await runCreationPlan(this,{sessionId,message,context,emit,signal,focusGameId,planId});
+    if (planned) {
+      this.pendingClarifications.delete(sessionId);
+      return planned;
     }
 
     // Clarification resume: if the previous turn asked "which game?", try to
@@ -284,17 +262,17 @@ export class AgentOrchestrator {
     const parkedBp = this.pendingBlueprints.get(sessionId);
     if (parkedBp && !resumed && this._isBlueprintLanding(message)) {
       this.pendingBlueprints.delete(sessionId);
-      return await this._landParkedBlueprint({ sessionId, message, parked: parkedBp, context, emit });
+      return await this._landParkedBlueprint({ sessionId, message, parked: parkedBp, context, emit, signal });
     }
 
-    if (this.provider.enabled && !resumed) {
+    if (this.provider.enabled && !resumed && !asksForPlayAdvice.test(message) && !asksForEcho.test(message) && !asksForReview.test(message)) {
       const game = focusGameId && this.gameService ? await this.gameService.getById(focusGameId) : null;
       const systemPrompt = this.buildSystemPrompt({
         summary: session.summary, currentGameId: focusGameId, availableGenres: ALL_GENRES,
         planStatus: this.planMemory.statusLine(sessionId), game,
       });
-      const turn = await runPi(this, { message, sessionId, context, emit, history, focusGameId, systemPrompt, signal });
-      return this.finishMessage({ ...turn, sessionId, message, emit, signal, runtime: 'pi' });
+      const turn = await runOnlineTurn(this, { message, sessionId, context, emit, history, focusGameId, systemPrompt, signal });
+      return this.finishMessage({ ...turn, sessionId, message, emit, signal, runtime: runtime.online });
     }
 
     // Fast path intent detection
@@ -316,11 +294,10 @@ export class AgentOrchestrator {
       return await this._clarifyGameTarget({ sessionId, message, toolName, args: ruleIntent.args, intent: ruleIntent, emit });
     }
 
-    let toolResults = [];
-    let editorActions = [];
+    const turn = createGenPlayTurn(this,{ sessionId,context,emit,signal,focusGameId:ruleIntent.args?.gameId || focusGameId });
+    const { toolResults,editorActions } = turn.state;
     let intent = ruleIntent;
-    let lastToolName = null;
-    let lastGameId = ruleIntent.args?.gameId || focusGameId;
+    let lastGameId = turn.state.lastGameId;
 
     // Build compound plan with create_game re-prioritization logic.
     // Skip the override when the planner already chose a more specific creation
@@ -352,151 +329,41 @@ export class AgentOrchestrator {
       emit({ type: 'plan', tools: planTools.map((p) => p.name) });
     }
 
-    // Execute primary fast-path tool first
+    const loopHistory = [...history,{ role:'user',content:message }];
     let gameSnap = null;
-    if (planTools.length) {
-      const first = planTools.shift();
-      if (emit) emit({ type: 'tool_start', tool: first.name, args: first.args });
-      const r = await this.runTool(first.name, first.args, context, sessionId);
-      toolResults.push({ tool: first.name, result: r });
-      if (emit) emit({ type: 'tool_end', tool: first.name, ok: r.ok, summary: r.summary });
-      if (r.editorActions) editorActions.push(...r.editorActions);
-      if (r.game?.id) { lastGameId = r.game.id; gameSnap = r.game; }
-      lastToolName = first.name;
-      // Track fast-path tool usage for cross-session preference profiling
-      this.artifactMemory?.recordToolUsage?.(first.name, first.args);
-      if (r.gameId) {
-        ruleIntent.args.gameId = r.gameId;
-      }
+    const execute = async (name,args) => {
+      const r = await turn.call(name,args);
+      lastGameId = turn.state.lastGameId;
+      gameSnap = turn.state.gameSnap;
+      if (r.ok && lastGameId && intent.args) intent.args.gameId = lastGameId;
+      loopHistory.push({ role:'assistant',content:`[Tool ${name}] ${r.summary || r.error || 'done'}` });
+      return r;
+    };
+    for (const [i,step] of planTools.entries()) {
+      if (!turn.canRun()) break;
+      const args = { ...step.args };
+      if (i > 0 && lastGameId && this.toolNeedsGameId(step.name)) args.gameId = lastGameId;
+      const result = await execute(step.name,args);
+      // A failed creation must never redirect dependent edits to the old focus.
+      if (!result.ok) break;
     }
 
-    // Context for the local fallback picker
-    const toolSchemas = this.tools.describe();
-    let loopCount = 0;
-    const loopHistory = history.slice();
-    loopHistory.push({ role: 'user', content: message });
-    if (toolResults.length) {
-      const last = toolResults[toolResults.length - 1];
-      loopHistory.push({
-        role: 'assistant',
-        content: `[Tool ${last.tool}] ${last.result.summary || last.result.error || 'done'}`,
-      });
-    }
-
-    // Drain remaining compound extras.
-    // When the fast-path tool created/remixed a brand-new game, retarget
-    // follow-up extras (theme/scenario/tweak/...) to the NEW game so the
-    // user's compound intent ("复刻并改难度地狱") lands on the fresh copy
-    // rather than mutating the original source.
-    const newGameId = gameSnap?.id || null;
-    for (const extra of planTools) {
-      loopCount++;
-      const nextArgs = { ...extra.args };
-      if (newGameId && this.toolNeedsGameId(extra.name) && nextArgs.gameId === ruleIntent.args?.gameId) {
-        nextArgs.gameId = newGameId;
+    // The local picker handles unmatched requests without using a model key.
+    while (turn.canRun()) {
+      const last = toolResults.at(-1);
+      if (last) {
+        if (!last.result.ok || ['agent_explain','weave_world','compare_feel','run_playbook','delete_game','publish_game','edit_config_field','play_test','undo_redo','recall_memory','list_games'].includes(last.tool)) break;
+        if (!this.isCompoundIntent(message,'') || this._allCompoundBucketsCovered(message,toolResults.map(t => t.tool))) break;
       }
-      if (!nextArgs.gameId && lastGameId && this.toolNeedsGameId(extra.name)) {
-        nextArgs.gameId = lastGameId;
-      }
-      if (emit) emit({ type: 'tool_start', tool: extra.name, args: nextArgs });
-      const r = await this.runTool(extra.name, nextArgs, context, sessionId);
-      toolResults.push({ tool: extra.name, result: r });
-      if (emit) emit({ type: 'tool_end', tool: extra.name, ok: r.ok, summary: r.summary });
-      if (r.editorActions) editorActions.push(...r.editorActions);
-      if (r.game?.id) { lastGameId = r.game.id; gameSnap = r.game; }
-      lastToolName = extra.name;
-      // Track compound-extra tool usage for cross-session preference profiling
-      this.artifactMemory?.recordToolUsage?.(extra.name, nextArgs);
-      if (r.gameId && intent?.args) {
-        intent.args.gameId = r.gameId;
-      }
-      loopHistory.push({
-        role: 'assistant',
-        content: `[Tool ${extra.name}] ${r.summary || r.error || 'completed'}`,
-      });
-    }
-
-    // Local fallback picks up requests missed by the intent rules.
-    let consecutiveFailures = 0;
-    while (loopCount < this.maxSteps) {
-      loopCount++;
-      if (toolResults.length >= 1 && (planTools.length === 0)) {
-        const last = toolResults[toolResults.length - 1];
-        const hasCompoundRemainder = this.isCompoundIntent(message, '') &&
-          !this._allCompoundBucketsCovered(message, toolResults.map((t) => t.tool));
-        if (['run_playbook', 'delete_game', 'publish_game'].includes(last.tool)) break;
-        if (last.result.ok && !hasCompoundRemainder && (
-            this.isSufficientResult(last.tool, last.result) ||
-            ['tweak_params','apply_style_theme','apply_scenario','view_code','debug_with_diffs','publish_game','describe_game','debug_game','run_game','creative_ideate','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','ai_suggest','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation'].includes(last.tool))) {
-          break;
-        }
-      }
-
-      // Break early if too many consecutive failures to avoid wasting steps.
-      if (consecutiveFailures >= 2) break;
-
-      const sys = this.buildSystemPrompt({
-        summary: session.summary,
-        currentGameId: lastGameId,
-        availableGenres: ALL_GENRES,
-        planStatus: this.planMemory.statusLine(sessionId),
-        game: gameSnap,
-      });
-
       const pick = await this.provider.pickTool({
-        systemPrompt: sys,
-        history: loopHistory.slice(-12),
-        userMessage: message,
-        toolSchemas,
+        systemPrompt:this.buildSystemPrompt({ summary:session.summary, currentGameId:lastGameId,
+          availableGenres:ALL_GENRES,planStatus:this.planMemory.statusLine(sessionId),game:gameSnap }),
+        history:loopHistory.slice(-12),userMessage:message,toolSchemas:this.tools.describe(),
       });
-
-      const nextTool = pick.tool;
-      const nextArgs = { ...(pick.args || {}) };
-
-      if (!nextArgs.gameId && lastGameId && this.toolNeedsGameId(nextTool)) {
-        nextArgs.gameId = lastGameId;
-      }
-
-      if (!nextTool || !this.tools.has(nextTool)) break;
-      const alreadyRun = toolResults.some((t) => t.tool === nextTool && t.result.ok);
-      if (alreadyRun) break;
-      if (nextTool === lastToolName && loopCount > 1 && !this.argsProgressed(nextArgs, ruleIntent.args)) break;
-      if (this.isTerminalTool(nextTool, toolResults)) break;
-
-      if (emit) emit({ type: 'tool_start', tool: nextTool, args: nextArgs });
-      const r = await this.runTool(nextTool, nextArgs, context, sessionId);
-      toolResults.push({ tool: nextTool, result: r });
-      if (emit) emit({ type: 'tool_end', tool: nextTool, ok: r.ok, summary: r.summary });
-      if (r.editorActions) editorActions.push(...r.editorActions);
-      if (r.game?.id) { lastGameId = r.game.id; gameSnap = r.game; }
-      lastToolName = nextTool;
-      // Track tool usage for cross-session preference profiling
-      this.artifactMemory?.recordToolUsage?.(nextTool, nextArgs);
-
-      // Error recovery: when a tool fails, inject the error context into
-      // loop history so the LLM can revise its approach on the next step.
-      // This lets the agent self-heal by picking a different tool or fixing
-      // arguments rather than silently aborting on the first failure.
-      if (!r.ok) {
-        consecutiveFailures++;
-        loopHistory.push({
-          role: 'system',
-          content: `[Recovery] Tool ${nextTool} failed: ${r.error || 'unknown'}. Consider a different tool or corrected arguments.`,
-        });
-      } else {
-        consecutiveFailures = 0;
-      }
-
-      if (r.gameId && intent?.args) {
-        intent.args.gameId = r.gameId;
-      }
-
-      loopHistory.push({
-        role: 'assistant',
-        content: `[Tool ${nextTool}] ${r.summary || r.error || 'completed'}`,
-      });
-
-      if (r.ok && this.isSufficientResult(nextTool, r)) break;
+      if (!pick.tool || !this.tools.has(pick.tool) || toolResults.some(t => t.tool === pick.tool) ||
+          this.isTerminalTool(pick.tool,toolResults)) break;
+      const r = await execute(pick.tool,pick.args || {});
+      if (r.ok && this.isSufficientResult(pick.tool,r)) break;
     }
 
     // ---- Step 3: Self-reflection critique (optional rapid-iteration follow-up) ----
@@ -514,7 +381,7 @@ export class AgentOrchestrator {
         'manage_economy', 'configure_controls', 'configure_presentation',
       ].includes(t.tool) && t.result.ok)
     );
-    if (shouldReflect && this.reflector) {
+    if (shouldReflect && this.reflector && turn.canRun()) {
       try {
         critique = await this.reflector.critique({ userMessage: message, intent, toolResults, game: gameSnap });
         // Auto-trigger rapid_iterate if:
@@ -524,10 +391,8 @@ export class AgentOrchestrator {
         const autoRapid = (critique.score < 0.7 || userAskedPolish) &&
           !toolResults.some((t) => t.tool === 'rapid_iterate') &&
           this.tools.has('rapid_iterate') && this.hasSufficientArgs('rapid_iterate', { gameId: lastGameId });
-        if (autoRapid) {
-          const r = await this.runTool('rapid_iterate', { gameId: lastGameId, feedback: message, focus: 'all' }, context, sessionId);
-          toolResults.push({ tool: 'rapid_iterate', result: r });
-          if (r.editorActions) editorActions.push(...r.editorActions);
+        if (autoRapid && turn.canRun()) {
+          const r = await execute('rapid_iterate',{gameId:lastGameId,feedback:message,focus:'all'});
           if (r.diffs?.length) critique = { ...critique, rapidIterationApplied: r.diffs };
         }
       } catch (_) { /* skip critique if fails */ }
@@ -538,11 +403,11 @@ export class AgentOrchestrator {
       fallbackHistory: loopHistory.slice(-8), sessionSummary: session.summary, sessionId,
     });
     return this.finishMessage({ sessionId, message, emit, intent, toolResults, editorActions,
-      lastGameId, gameSnap, critique, reply, signal, runtime: 'rules' });
+      lastGameId, gameSnap, critique, reply, signal, turn, runtime: runtime.local });
   }
 
   async finishMessage({ sessionId, message, emit, signal, intent, toolResults, editorActions,
-    lastGameId, gameSnap, critique = null, reply, runtime }) {
+    lastGameId, gameSnap, critique = null, reply, runtime, turn, creationPlan }) {
     // ---- Park crew blueprint for one-shot landing ----
     // A dispatch_crew result that produced a blueprint but did not auto-apply
     // is parked per-session, so the next short confirmation message can land
@@ -566,20 +431,12 @@ export class AgentOrchestrator {
       if (gameSnap.scenario) this.artifactMemory.recordScenario(gameSnap.scenario, gameSnap.id);
     }
 
-    // A bounded local check also covers offline creation and models that skip verification.
-    const created = toolResults.findLastIndex(({ tool, result }) => result.ok &&
-      (['create_game', 'remix_game', 'generate_game_template'].includes(tool) || (tool === 'dispatch_crew' && result.applied)) &&
-      (result.game?.id || result.gameId) === lastGameId);
-    if (created >= 0 && lastGameId && !signal?.aborted && this.tools.has('play_test') &&
-        !toolResults.slice(created + 1).some(t => t.tool === 'play_test' || t.tool === 'delete_game')) {
-      const args = { gameId: lastGameId, duration: 3, seed: 42 };
-      emit?.({ type: 'tool_start', tool: 'play_test', args });
-      const result = await this.runTool('play_test', args, {}, sessionId);
-      toolResults.push({ tool: 'play_test', result });
-      emit?.({ type: 'tool_end', tool: 'play_test', ok: result.ok, summary: result.error || result.summary });
-      for (const action of result.editorActions || []) editorActions.push({ ...action, background: true });
-      reply += '\n\n' + (result.error || result.summary);
-      if (result.issues?.length) reply += '\n' + result.issues.join('，');
+    await turn.verify();
+    const checks = [...turn.checks.values()];
+    if (signal?.aborted) reply = '已停止。已执行的操作会保留。';
+    for (const check of checks) {
+      if (!reply.includes(check.summary)) reply += '\n\n' + check.name + ' · ' + check.summary;
+      if (check.issues.length) reply += '\n' + check.issues.join('，');
     }
 
     if (emit) emit({ type: 'reply', reply });
@@ -588,7 +445,9 @@ export class AgentOrchestrator {
     this._recordTrace(sessionId, message, intent, toolResults);
 
     const toolTrace = toolResults.map((t) => ({ tool: t.tool, ok: t.result.ok }));
-    const meta = { intent, toolTrace, editorActions, runtime };
+    const meta = { intent:{name:intent.name}, toolTrace, runtime, checks };
+    if (toolResults.some(t=>t.tool!=='agent_explain')) meta.activity = this.getLastTrace(sessionId);
+    if (creationPlan) meta.creationPlan = creationPlan;
     if (lastGameId) meta.currentGameId = lastGameId;
     if (critique) meta.critique = { score: critique.score, issues: critique.issues.length };
 
@@ -596,7 +455,8 @@ export class AgentOrchestrator {
     this.memory.push(sessionId, { role: 'assistant', content: reply, meta });
 
     const topLevel = {
-      sessionId, runtime, reply, intent, toolTrace, toolResults, editorActions,
+      ...(creationPlan ? {creationPlan} : {}),
+      sessionId, runtime, checks, reply, intent, toolTrace, toolResults, editorActions,
       currentGameId: lastGameId, critique, done: true,
     };
     for (const t of toolResults) {
@@ -624,7 +484,7 @@ export class AgentOrchestrator {
       if (r.sourceTitle) topLevel.remixSourceTitle = r.sourceTitle;
       // New tool outputs: suggestions, playtest report, script diff, field edit
       if (r.suggestions) topLevel.suggestions = r.suggestions;
-      if (t.tool === 'play_test') topLevel.playtest = r.editorActions?.[0]?.payload;
+      if (t.tool === 'play_test' || t.tool === 'run_game') topLevel.playtest = r.editorActions?.[0]?.payload;
       if (r.diff) topLevel.diff = r.diff;
       if (r.path !== undefined) topLevel.configField = { path: r.path, before: r.before, after: r.after };
     }
@@ -633,14 +493,28 @@ export class AgentOrchestrator {
     return topLevel;
   }
 
-  async runTool(toolName, args, context, sessionId) {
+  async runEditorTool(toolName, args, sessionId) {
+    // A live recording is private input from the editor, outside the model schema.
+    const context = {};
+    if (toolName === 'compare_feel' && args?.recording !== undefined) {
+      const { recording, ...params } = args;
+      context.recording = recording;
+      args = params;
+    }
+    const call = repairToolCall(toolName,args,this.tools);
+    const turn = createGenPlayTurn(this,{sessionId,context});
+    return turn.call(call.name,call.args);
+  }
+
+  async runTool(toolName, args, context, sessionId, onSnapshot) {
+    let locked;
     try {
       // Repair drifted names/keys/types up front so the undo snapshot below
       // resolves the correct gameId even when the model sent `game_id`.
       const fixedCall = repairToolCall(toolName, args, this.tools);
       toolName = fixedCall.name;
       args = fixedCall.args;
-      const { chatMessage, ...toolContext } = context || {};
+      const { chatMessage, planTarget, ...toolContext } = context || {};
       if (chatMessage !== undefined) {
         if (toolName === 'delete_game') {
           const target = chatMessage.match(/^(?:确认删除(?:游戏)?|confirm delete(?: game)?)\s*(?:game#|#)?([\w-]+)\s*$/i);
@@ -655,12 +529,27 @@ export class AgentOrchestrator {
         }
       }
 
+      // Keep overlapping editor and chat writes from capturing the same stale snapshot.
+      const writing = MODIFYING_TOOLS.has(toolName) || ['run_game','undo_redo','delete_game','publish_game'].includes(toolName);
+      if (args.gameId && (writing || planTarget)) {
+        if (this.writingGames.has(args.gameId)) return {ok:false,error:'作品正在更新，请稍后再试。'};
+        locked = args.gameId;
+        this.writingGames.add(locked);
+        if (planTarget) {
+          const current = await this.gameService.getById(locked);
+          if (!current || locked !== planTarget.id || (current.updatedAt ?? null) !== planTarget.version) {
+            return {ok:false,error:'作品版本已改变，请重新核对计划。'};
+          }
+        }
+      }
+
       // Capture undo snapshot before modifying tools so the user can revert.
       // Skips undo_redo itself (it manages the stack) and create_game (no
       // prior state to snapshot). Uses the game id from args or the session's
       // focus game to fetch the current state.
       let snapshot;
-      if (MODIFYING_TOOLS.has(toolName) && toolName !== 'create_game') {
+      const restoring = toolName === 'undo_redo' && ['undo','redo'].includes(String(args.action || 'undo').toLowerCase());
+      if (restoring || (MODIFYING_TOOLS.has(toolName) && toolName !== 'create_game')) {
         const gid = args?.gameId || this.detectFocusGameId(this.memory.getSession(sessionId));
         if (gid && this.gameService) {
           try {
@@ -677,17 +566,22 @@ export class AgentOrchestrator {
       }
       const raw = await this.tools.invoke(toolName, args, { ...toolContext, sessionId });
       if (!raw || typeof raw !== 'object') {
-        return { ok: false, error: 'Tool returned invalid shape', summary: `Failed ${toolName}` };
+        return { ok: false, error: '创作操作没有返回有效结果。' };
       }
       if (raw.ok === undefined) raw.ok = true;
-      if (!raw.summary) raw.summary = raw.ok ? `Executed ${toolName}` : `${toolName} failed`;
+      if (!raw.summary) raw.summary = toolLabel(toolName) + (raw.ok ? '已完成' : '未完成');
       // Mark the corresponding step in any active multi-turn plan as completed
       // so the plan tracker reflects progress across turns.
-      if (raw.ok && snapshot && !raw.readOnly) this.undoManager.pushSnapshot(snapshot.gid, snapshot.clone);
+      if (raw.ok && snapshot && !raw.readOnly) {
+        if (!restoring) this.undoManager.pushSnapshot(snapshot.gid, snapshot.clone);
+        onSnapshot?.(snapshot.clone);
+      }
       if (raw.ok) this.planMemory?.markStepCompleted(sessionId, toolName);
       return raw;
     } catch (err) {
-      return { ok: false, error: err.message || String(err), summary: `${toolName} error` };
+      return { ok: false, error: err.message || String(err), summary: toolLabel(toolName) + '未完成' };
+    } finally {
+      if (locked) this.writingGames.delete(locked);
     }
   }
 
@@ -698,13 +592,13 @@ export class AgentOrchestrator {
     if (toolName === 'dispatch_crew') return !!args.brief || !!args.genre || true;
     if (toolName === 'run_playbook') return !!(args.playbook && args.gameId);
     if (toolName === 'edit_game') return !!args.gameId;
-    if (['debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation'].includes(toolName)) return !!args.gameId;
+    if (['debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation'].includes(toolName)) return !!args.gameId;
     if (['list_games','generate_config','help','creative_ideate','recall_memory'].includes(toolName)) return true;
     return !!args;
   }
 
   toolNeedsGameId(toolName) {
-    return ['edit_game','debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','run_playbook'].includes(toolName);
+    return ['edit_game','debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','run_playbook'].includes(toolName);
   }
 
   /**
@@ -751,7 +645,7 @@ export class AgentOrchestrator {
    * to create a first game instead.
    */
   async _clarifyGameTarget({ sessionId, message, toolName, args, intent, emit }) {
-    const label = TOOL_ACTION_LABELS[toolName] || toolName;
+    const label = toolLabel(toolName);
     let games = [];
     if (this.gameService) {
       try { games = (await this.gameService.list({ limit: 5 })) || []; } catch (_) { games = []; }
@@ -808,7 +702,7 @@ export class AgentOrchestrator {
    * the normal handleMessage tail so the frontend (SSE + editor actions)
    * cannot tell the two paths apart.
    */
-  async _landParkedBlueprint({ sessionId, message, parked, context, emit }) {
+  async _landParkedBlueprint({ sessionId, message, parked, context, emit, signal }) {
     const args = {
       brief: parked.brief || message,
       genre: parked.genre || undefined,
@@ -817,15 +711,9 @@ export class AgentOrchestrator {
     };
     const intent = { name: 'dispatch_crew', tool: 'dispatch_crew', args: { brief: args.brief, genre: args.genre, autoApply: true }, resumedBlueprint: true };
     if (emit) emit({ type: 'plan', tools: ['dispatch_crew'] });
-    if (emit) emit({ type: 'tool_start', tool: 'dispatch_crew', args: intent.args });
-    const r = await this.runTool('dispatch_crew', args, context, sessionId);
-    const toolResults = [{ tool: 'dispatch_crew', result: r }];
-    if (emit) emit({ type: 'tool_end', tool: 'dispatch_crew', ok: r.ok, summary: r.summary });
-    const editorActions = r.editorActions ? [...r.editorActions] : [];
-    const gameSnap = r.game || null;
-    const lastGameId = r.gameId || gameSnap?.id || null;
-
-    this.artifactMemory?.recordToolUsage?.('dispatch_crew', intent.args);
+    const turn = createGenPlayTurn(this,{sessionId,context,emit,signal});
+    await turn.call('dispatch_crew',args);
+    const {toolResults,editorActions,gameSnap,lastGameId} = turn.state;
     const session = this.memory.getSession(sessionId);
     const reply = this.synthesizeReply({
       userMessage: message,
@@ -837,12 +725,7 @@ export class AgentOrchestrator {
       sessionId,
     });
     return this.finishMessage({ sessionId, message, emit, intent, toolResults, editorActions,
-      gameSnap, lastGameId, reply, runtime: 'rules' });
-  }
-
-  argsProgressed(next, prev) {
-    if (!next || !prev) return true;
-    return Object.keys(next).some((k) => next[k] && next[k] !== prev[k]);
+      gameSnap, lastGameId, reply, turn, signal, runtime:runtime.local });
   }
 
   isTerminalTool(toolName, results) {
@@ -854,7 +737,7 @@ export class AgentOrchestrator {
 
   isSufficientResult(toolName, r) {
     if (!r.ok) return true;
-    if (['create_game','generate_game_template','publish_game','run_game','debug_game','creative_ideate','rapid_iterate','generate_npc','generate_asset','procedural_level','configure_game_meta','remix_game','dispatch_crew','edit_config_field','edit_script','manage_npc','manage_asset','play_test','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','recall_memory','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','explore_community','manage_community'].includes(toolName)) return true;
+    if (['create_game','generate_game_template','publish_game','run_game','debug_game','creative_ideate','rapid_iterate','generate_npc','generate_asset','procedural_level','configure_game_meta','remix_game','dispatch_crew','edit_config_field','edit_script','manage_npc','manage_asset','play_test','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','recall_memory','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','explore_community','manage_community'].includes(toolName)) return true;
     return false;
   }
 
@@ -878,12 +761,12 @@ export class AgentOrchestrator {
     return [
       { tool: 'apply_style_theme', re: /(主题|风格|theme|style|配色|赛博|像素|复古|樱花|街机|日落|深海|森林|绿林)/i, argExtractor: (m) => ({ theme: this._detectThemeInline(m) }) },
       { tool: 'apply_scenario',     re: /(场景|剧情|story|scenario|关卡|叙事|故事|章节)/i, argExtractor: (m) => ({ scenarioType: this._detectScenarioInline(m) }) },
-      { tool: 'tweak_params',       re: /(调参|参数|tweak|速度|血量|难度|伤害|强度|预设)/i, argExtractor: (m) => this._extractTweakInline(m) },
+      { tool: 'tweak_params',       re: /(调参|参数|tweak|速度|血量|难度|伤害|强度|预设)/i, argExtractor: extractTweakInline },
       { tool: 'debug_with_diffs',   re: /(diff|差异|对比|前后|变更|深度调试|自动修复|修复.*问题)/i },
       { tool: 'view_code',          re: /(查看代码|查看脚本|^代码$|^脚本$|code|script|source|源码)/i },
       { tool: 'publish_game',       re: /(发布|上线|publish|deploy|分享)/i },
       { tool: 'debug_game',         re: /(排错|排障|排查|检查问题|找出问题|debug|troubleshoot)/i },
-      { tool: 'run_game',           re: /(运行|测试|跑|试玩|run|test|play)/i },
+      { tool: 'run_game',           re: /(运行|测试|跑|试玩|\b(?:run|test|play)\b)/i },
       { tool: 'describe_game',      re: /(概览|介绍|详情|describe|details?|情况)/i },
       { tool: 'creative_ideate',    re: /(创意|灵感|概念|给点主意|inspire|ideas?|脑暴|脑洞|mashup|混搭|想法)/i },
       { tool: 'rapid_iterate',      re: /(快速迭代|一键优化|做得更好|润色|打磨|polish|improve|iterate|再优化|升级.*游戏)/i },
@@ -919,7 +802,8 @@ export class AgentOrchestrator {
     // Read-only lookups should not fan out into mutating extras. A recall
     // query that mentions a theme keyword ("我们之前聊过的赛博朋克") must stay
     // a recall instead of also trying to restyle the current game.
-    if (currentTool === 'run_playbook' || currentTool === 'recall_memory' || currentTool === 'list_games' || currentTool === 'manage_community') return [];
+    if (['agent_explain','play_test','undo_redo','edit_config_field'].includes(currentTool)) return [];
+    if (currentTool === 'weave_world' || currentTool === 'compare_feel' || currentTool === 'run_playbook' || currentTool === 'recall_memory' || currentTool === 'list_games' || currentTool === 'manage_community') return [];
     const buckets = this._intentBuckets();
     const out = [];
     const seen = new Set(currentTool ? [currentTool] : []);
@@ -952,37 +836,6 @@ export class AgentOrchestrator {
     return undefined;
   }
 
-  _extractTweakInline(message) {
-    const args = {};
-    const msg = String(message || '');
-    const near = `.{0,4}?`;
-    const speedMatch = msg.match(new RegExp(`(?:玩家)?(?:速度)${near}(\\d+(?:\\.\\d+)?)`));
-    if (speedMatch && !/(伤害|damage|atk|攻击力|血量|hp|生命|敌人)/i.test(speedMatch[0].replace(speedMatch[1],''))) args.speed = Number(speedMatch[1]);
-    const hpMatch = msg.match(new RegExp(`(?:玩家)?(?:血量|生命|hp)${near}(\\d+(?:\\.\\d+)?)`, 'i'));
-    if (hpMatch && !/(速度|speed|伤害|damage|atk|攻击力|敌人)/i.test(hpMatch[0].replace(hpMatch[1],''))) args.hp = Number(hpMatch[1]);
-    const diffMatch = msg.match(/难度.{0,6}?(简单|普通|困难|地狱|easy|normal|hard|hell)/i);
-    if (diffMatch) args.difficulty = diffMatch[1];
-    const dmgMatch = msg.match(new RegExp(`(?:伤害|攻击力|atk|damage)${near}(\\d+(?:\\.\\d+)?)`, 'i'));
-    if (dmgMatch && !/(速度|speed|血量|hp|生命|敌人)/i.test(dmgMatch[0].replace(dmgMatch[1],''))) args.damage = Number(dmgMatch[1]);
-    const enemyHpMatch = msg.match(/敌人(?:血量|生命|hp).{0,8}?(\d+(?:\.\d+)?|加倍|翻倍|乘[2-9]|[2-9]倍)/i);
-    if (enemyHpMatch) {
-      const v = enemyHpMatch[1];
-      if (/加倍|翻倍|乘2|2倍/.test(v)) args.enemyHp = 2;
-      else if (/乘([2-9])|([2-9])倍/.test(v)) { const m = v.match(/乘([2-9])|([2-9])倍/); args.enemyHp = Number(m[1] || m[2]); }
-      else args.enemyHp = Number(v);
-    }
-    const enemySpdMatch = msg.match(/敌人(?:速度|移速|speed).{0,8}?(\d+(?:\.\d+)?|加倍|翻倍|乘[2-9]|[2-9]倍|加快|减慢)/i);
-    if (enemySpdMatch) {
-      const v = enemySpdMatch[1];
-      if (/加倍|翻倍|乘2|2倍/.test(v)) args.enemySpeed = 2;
-      else if (/乘([2-9])|([2-9])倍/.test(v)) { const m = v.match(/乘([2-9])|([2-9])倍/); args.enemySpeed = Number(m[1] || m[2]); }
-      else if (/加快/.test(v)) args.enemySpeed = 1.3;
-      else if (/减慢/.test(v)) args.enemySpeed = 0.7;
-      else args.enemySpeed = Number(v);
-    }
-    return args;
-  }
-
   synthesizeReply({ userMessage, intent, toolResults, critique, fallbackHistory, sessionSummary, sessionId }) {
     if (toolResults.length === 0) {
       const sys = this.buildSystemPrompt({ summary: sessionSummary, availableGenres: ALL_GENRES, planStatus: this.planMemory.statusLine(sessionId) });
@@ -1000,7 +853,7 @@ export class AgentOrchestrator {
         const line = t.result.summary;
         if (line && !seen.has(line)) { seen.add(line); lines.push(line); }
       } else {
-        lines.push(`⚠️ ${t.tool}: ${t.result.error || 'Unknown error'}`);
+        lines.push(`⚠️ ${toolLabel(t.tool)} · ${t.result.error || '操作未完成'}`);
       }
     }
 
@@ -1038,24 +891,9 @@ export class AgentOrchestrator {
 
   buildRuleReply(message, intent) {
     if (intent?.name === 'help' || /(帮助|help|你能做什么|功能|怎么用)/i.test(message)) {
-      return [
-        '我是 GenPlay AI 游戏创作助手，可以帮你完成以下工作：',
-        '  💡 创意灵感："给我 3 个原创游戏概念"',
-        '  🎮 创建游戏："创建一个叫星空冒险的射击游戏"',
-        '  ✏️  编辑游戏："修改 game#xxx 把玩家速度调高"',
-        '  🧱 生成关卡/NPC/资源："给 game#xxx 生成地城关卡" / "做 3 个角色"',
-        '  🎨 主题风格："对 game#xxx 应用赛博朋克风格"',
-        '  📝 场景剧情："给 game#xxx 加一个太空站关卡剧情"',
-        '  🔧 一键打磨："优化 game#xxx" 快速迭代润色',
-        '  🐛 调试运行："运行 game#xxx" / "排查 game#xxx 的问题"',
-        '  🚀 发布上线："发布 game#xxx"',
-        '',
-        '所有编辑器操作都可以在左侧对话中用自然语言控制，无需手动操作界面。',
-      ].join('\n');
+      return studioGuide;
     }
-    if (/你好|hi|hello/i.test(message)) {
-      return '你好！我是 GenPlay AI 助手。想找灵感可以说"给我几个点子"，想直接创作就告诉我你要什么游戏，我会从零帮你创建、编辑、调试并发布上线 🎮';
-    }
+    if (/你好|hi|hello/i.test(message)) return greeting;
     if (/谢谢|thanks|thx/i.test(message)) {
       return '不客气！随时可以告诉我下一步想调整什么，我们一起把游戏做好 ✨';
     }
@@ -1072,6 +910,8 @@ export class AgentOrchestrator {
 
   reset(sessionId) {
     this.memory.clear(sessionId);
+    this.tools.get?.('compare_feel')?.clearSession?.(sessionId);
+    this.pendingBlueprints.delete(sessionId);
     this.planMemory?.clear(sessionId);
     this.lastIntents.delete(sessionId);
     this.lastTraces.delete(sessionId);
