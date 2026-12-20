@@ -34,10 +34,18 @@ const GENRE_ALIASES = {
 
 import { resolvePlaybook } from './playbooks.js';
 
+export const asksForReview = /^(?:回顾上次创作|上次做了什么|解释上次决策|查看执行记录|你能做什么|有哪些工具)[？?。！!\s]*$/;
+export const asksForPlayAdvice = /^(?:请问|看看|查看|试试|帮我看看)?\s*(?:一招之差|下一局怎么试|哪一?版更稳|该留哪一?版|推荐哪(?:个|条)分支)[？?。！!\s]*(?:game#[\w-]+)?$/i;
+export const asksForEcho = /^(?:请|帮我)?\s*(?:(?:打开|试演|试玩|看看|生成)?回声航路|(?:把|用)?(?:这局|这组实玩|刚才那局)(?:织成|变成|做成|生成)(?:回声)?航路|echo voyage)[？?。！!\s]*(?:game#[\w-]+)?$/i;
+
 export class TaskPlanner {
   constructor() {
     this.intentRules = [
-      { name: 'compare_feel', pattern: /一局三变|手感对比|对比.{0,6}手感|比较.{0,6}手感|compare feel/i, args: ['gameId'] },
+      { name:'agent_explain', pattern:asksForReview, args:['scope'] },
+      { name:'compare_feel', pattern:asksForPlayAdvice, args:['gameId'] },
+      { name:'compare_feel', pattern:asksForEcho, args:['gameId'] },
+      { name: 'weave_world', pattern: /^(?:织境|星灯渡口)$|(?:创建|新建|做|生成|设计).{0,18}织境|create (?:a )?(?:branching )?weave world/i, args: ['name','brief'] },
+      { name: 'compare_feel', pattern: /一局三变|手感对比|对比.{0,6}手感|比较.{0,6}手感|compare feel|录一局|实玩进化|用这局进化|三局定手感|回顾三局|回顾实玩|复盘刚才那局/i, args: ['gameId'] },
       // ---- CRUD & meta info first - user intent to CREATE is never ambiguous,
       // and ordering create_game BEFORE apply_style_theme avoids Sakura-themed
       // names from being misclassified as style requests (e.g. "创建视觉小说樱花之约").
@@ -89,7 +97,7 @@ export class TaskPlanner {
       // Agent introspection: explain last decision & reasoning
       { name: 'agent_explain', pattern: /(为什么|why did you|解释|explain|推理过程|reasoning|你是怎么|如何决策|你为什么|刚才.*决策|你.*怎么.*想|能力|工具列表|capabilities|有哪些工具|你能做什么)/i, args: ['sessionId', 'scope'] },
       // Headless gameplay simulation with issue reporting
-      { name: 'play_test', pattern: /(模拟运行|模拟测试|模拟|跑.*测试|play.?test|试运行|试跑|自动测试|压测)/i, args: ['gameId', 'duration', 'seed'] },
+      { name: 'play_test', pattern: /(自动试玩|复测|模拟运行|模拟测试|模拟|跑.*测试|play.?test|试运行|试跑|自动测试|压测)/i, args: ['gameId', 'duration', 'seed'] },
       // Proactive improvement suggestions with one-click follow-ups
       { name: 'ai_suggest', pattern: /(改进建议|优化建议|给.*建议|suggestions?|有什么.*改进|怎么.*优化|提升.*建议|给我.*点子.*改进)/i, args: ['gameId', 'category'] },
       // Ambient particle effects (before generate_asset so "粒子/特效" requests
@@ -114,7 +122,7 @@ export class TaskPlanner {
       { name: 'configure_presentation', pattern: /(减弱动态|减少动态|关闭震动|禁用抖动|色盲|色弱|hud|界面缩放|界面大小|显示最佳分数|显示最高分|隐藏.*最佳.*分数|成就弹窗|沉浸体验|presentation|reduced.?motion|colorblind)/i, args: ['gameId', 'volume', 'muted', 'reducedMotion', 'colorblind', 'hudScale', 'showBestScore', 'achievementToasts'] },
       // Granular config field read/write by dotted path (before tweak_params so
       // "把 player.speed 改成 7" routes here instead of the bulk tweak tool)
-      { name: 'edit_config_field', pattern: /(把.{0,12}(?:改成|改为|调成|设为)|设置.{0,8}为|config\.|修改.*(?:字段|值|属性)|读取.*(?:配置|字段))/i, args: ['gameId', 'path', 'value'] },
+      { name: 'edit_config_field', pattern: /([a-z_]\w*(?:\.[a-z_]\w*)+\s*(?:改成|改为|调成|调到|设为|=)|把.{0,20}(?:改成|改为|调成|设为)|设置.{0,8}为|config\.|修改.*(?:字段|值|属性)|读取.*(?:配置|字段))/i, args: ['gameId', 'path', 'value'] },
       // Natural-language game script section generation
       { name: 'edit_script', pattern: /(生成.*脚本|写.*脚本|添加.*脚本|脚本.*(?:让|使|实现)|update.*函数|render.*函数|init.*函数|生成.*代码|写.*逻辑|script)/i, args: ['gameId', 'section', 'description'] },
       // Individual NPC add/update/remove
@@ -228,7 +236,7 @@ export class TaskPlanner {
       },
       {
         name: 'tweak_params',
-        pattern: /(调参|参数|tweak|(?:难度|速度|血量|伤害|强度|预设)).{0,30}(?:游戏|$)/i,
+        pattern: /(调参|参数|tweak|(?:难度|速度|移速|血量|伤害|强度|预设)).{0,30}(?:游戏|$)/i,
         args: ['gameId', 'speed', 'hp', 'damage', 'difficulty'],
       },
       {
@@ -255,7 +263,9 @@ export class TaskPlanner {
     const msg = String(message || '');
     for (const rule of this.intentRules) {
       if (rule.pattern.test(msg)) {
-        return { name: rule.name, args: this.extractArgs(rule.name, message, history) };
+        const name = rule.name === 'edit_config_field' && Object.keys(extractTweakInline(msg)).length >= 2
+          && !/config\.|[a-z]+\.[a-z]+|读取|查看/i.test(msg) ? 'tweak_params' : rule.name;
+        return { name, args: this.extractArgs(name, message, history) };
       }
     }
     return { name: 'chat', args: {} };
@@ -264,6 +274,12 @@ export class TaskPlanner {
   extractArgs(intentName, message, history = []) {
     const args = {};
     const historyGameId = this._extractRecentGameId(history);
+    if (intentName === 'compare_feel') {
+      if (asksForEcho.test(message)) args.mode = 'echo';
+      else if (asksForPlayAdvice.test(message)) args.mode = 'guide';
+      else if (/回顾实玩|回顾三局|复盘刚才那局/.test(message)) args.mode = 'recap';
+      else if (/录一局|实玩进化|用这局进化|三局定手感/.test(message)) args.mode = 'record';
+    }
 
     // Task-level recipes: resolve which playbook the phrasing refers to.
     if (intentName === 'run_playbook') {
@@ -271,6 +287,10 @@ export class TaskPlanner {
       if (key) args.playbook = key;
     }
 
+    if (intentName === 'weave_world') {
+      const title = message.match(/(?:名?叫|名为|「|《)\s*[「《]?([^」》\s，。,]{1,30})/);
+      return { name: title?.[1] || '星灯渡口', brief: message };
+    }
     if (intentName === 'create_game') {
       // Match patterns: 名叫XXX / 叫XXX / 名为XXX / 名叫"XXX" / 游戏名为XXX
       const nameMatch = message.match(/(?:名?叫|名(?:为|是)|游戏(?:名)?(?:为|叫|是))\s*["'「]?\s*([\w\u4e00-\u9fa5][\w\u4e00-\u9fa5\s\-_·]{0,29})/);
@@ -582,22 +602,26 @@ export class TaskPlanner {
       else args.scope = 'last';
     }
 
+    if (intentName === 'undo_redo') {
+      args.action = /重做|redo/i.test(message) ? 'redo' : 'undo';
+    }
+
     if (intentName === 'edit_config_field') {
       // Explicit dotted path like config.player.speed
       const dottedMatch = message.match(/(?:config\.)?([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+)/i);
       if (dottedMatch) args.path = dottedMatch[1];
       else {
         // Inline Chinese field mapping
-        if (/玩家.*速度|速度/.test(message)) args.path = 'player.speed';
+        if (/敌人.*速度/.test(message)) args.path = 'enemy.speed';
+        else if (/速度/.test(message)) args.path = 'player.speed';
         else if (/玩家.*(?:血量|生命|hp)/i.test(message)) args.path = 'player.hp';
         else if (/玩家.*(?:伤害|攻击|atk)/i.test(message)) args.path = 'player.atk';
-        else if (/敌人.*速度/.test(message)) args.path = 'enemy.speed';
         else if (/敌人.*(?:血量|生命|hp)/i.test(message)) args.path = 'enemy.hp';
         else if (/敌人.*(?:数量|个数|count)/i.test(message)) args.path = 'enemy.count';
         else if (/重力|gravity/.test(message)) args.path = 'world.gravity';
       }
       // Extract numeric value after 改成/改为/调成/设为/为
-      const valMatch = message.match(/(?:改成|改为|调成|设为|设置.*为|为)\s*["']?(-?\d+(?:\.\d+)?)/);
+      const valMatch = message.match(/(?:改成|改为|调成|调到|设为|设置.*为|为|=)\s*["']?(-?\d+(?:\.\d+)?)/);
       if (valMatch) args.value = Number(valMatch[1]);
     }
 
@@ -643,7 +667,7 @@ export class TaskPlanner {
 
     if (intentName === 'play_test') {
       const dm = message.match(/(\d+)\s*(?:秒|s|second)/i);
-      if (dm) args.duration = Math.max(1, Math.min(120, Number(dm[1])));
+      if (dm) args.duration = Math.max(1, Math.min(30, Number(dm[1])));
       const sm = message.match(/seed[:=\s]*(\d+)|种子[:为\s]*(\d+)/i);
       if (sm) args.seed = Number(sm[1] || sm[2]);
     }
@@ -742,7 +766,7 @@ export class TaskPlanner {
     // ---- balance_game ----
     if (intentName === 'balance_game') {
       const dm = message.match(/(\d+)\s*(?:秒|s|second)/i);
-      if (dm) args.duration = Math.max(1, Math.min(120, Number(dm[1])));
+      if (dm) args.duration = Math.max(1, Math.min(30, Number(dm[1])));
       if (/简单|easy/i.test(message)) args.targetDifficulty = 'easy';
       else if (/困难|hard/i.test(message)) args.targetDifficulty = 'hard';
       else args.targetDifficulty = 'normal';
@@ -804,7 +828,7 @@ export class TaskPlanner {
     // ---- profile_game ----
     if (intentName === 'profile_game') {
       const dm = message.match(/(\d+)\s*(?:秒|s|second)/i);
-      if (dm) args.duration = Math.max(1, Math.min(120, Number(dm[1])));
+      if (dm) args.duration = Math.max(1, Math.min(30, Number(dm[1])));
     }
 
     // ---- lint_scripts ----
@@ -1060,37 +1084,25 @@ export class TaskPlanner {
   }
 }
 
-function extractTweakInline(message) {
+export function extractTweakInline(message) {
   const args = {};
-  const msg = String(message || '');
-  const near = `.{0,4}?`; // at most 4 intermediary chars between keyword and number to avoid cross-keyword mis-match
-  const speedMatch = msg.match(new RegExp(`(?:玩家)?(?:速度)${near}(\\d+(?:\\.\\d+)?)`));
-  if (speedMatch && !/(伤害|damage|atk|攻击力|血量|hp|生命|敌人)/i.test(speedMatch[0].replace(speedMatch[1],''))) args.speed = Number(speedMatch[1]);
-  const hpMatch = msg.match(new RegExp(`(?:玩家)?(?:血量|生命|hp)${near}(\\d+(?:\\.\\d+)?)`, 'i'));
-  if (hpMatch && !/(速度|speed|伤害|damage|atk|攻击力|敌人)/i.test(hpMatch[0].replace(hpMatch[1],''))) args.hp = Number(hpMatch[1]);
+  const msg = String(message || '').replace(/game#[\w-]+/ig,'');
+  // Bind each quantity to the adjacent actor and field before considering
+  // generic names. A decimal must never be mistaken for a config path.
+  for (const match of msg.matchAll(/(敌人|敌方|玩家|主角)?\s*(?:的\s*)?(移动速度|速度|移速|血量|生命值?|hp|伤害|攻击力|atk|damage)\s*(?:调整为|调整到|设置为|改为|改成|设为|调成|调到|为|到|=|[:：])?\s*(-?\d+(?:\.\d+)?)/ig)) {
+    const [, actor, field, n] = match;
+    const enemy = /敌/.test(actor);
+    const key = /速/.test(field) ? (enemy ? 'enemySpeed' : 'speed')
+      : /血量|生命|hp/i.test(field) ? (enemy ? 'enemyHp' : 'hp') : enemy ? null : 'damage';
+    if (key) args[key] = Number(n);
+  }
   const diffMatch = msg.match(/难度.{0,6}?(简单|普通|困难|地狱|easy|normal|hard|hell)/i);
   if (diffMatch) args.difficulty = diffMatch[1];
-  const dmgMatch = msg.match(new RegExp(`(?:伤害|攻击力|atk|damage)${near}(\\d+(?:\\.\\d+)?)`, 'i'));
-  if (dmgMatch && !/(速度|speed|血量|hp|生命|敌人)/i.test(dmgMatch[0].replace(dmgMatch[1],''))) args.damage = Number(dmgMatch[1]);
-  const enemyHpMatch = msg.match(/敌人(?:血量|生命|hp).{0,8}?(\d+(?:\.\d+)?|加倍|翻倍|乘[2-9]|[2-9]倍)/i);
-  if (enemyHpMatch) {
-    const v = enemyHpMatch[1];
-    if (/加倍|翻倍|乘2|2倍/.test(v)) args.enemyHp = 2;
-    else if (/乘([2-9])|([2-9])倍/.test(v)) {
-      const m = v.match(/乘([2-9])|([2-9])倍/);
-      args.enemyHp = Number(m[1] || m[2]);
-    } else args.enemyHp = Number(v);
-  }
-  const enemySpdMatch = msg.match(/敌人(?:速度|移速|speed).{0,8}?(\d+(?:\.\d+)?|加倍|翻倍|乘[2-9]|[2-9]倍|加快|减慢)/i);
-  if (enemySpdMatch) {
-    const v = enemySpdMatch[1];
-    if (/加倍|翻倍|乘2|2倍/.test(v)) args.enemySpeed = 2;
-    else if (/乘([2-9])|([2-9])倍/.test(v)) {
-      const m = v.match(/乘([2-9])|([2-9])倍/);
-      args.enemySpeed = Number(m[1] || m[2]);
-    } else if (/加快/.test(v)) args.enemySpeed = 1.3;
-    else if (/减慢/.test(v)) args.enemySpeed = 0.7;
-    else args.enemySpeed = Number(v);
+  for (const match of msg.matchAll(/敌人(?:的)?(血量|生命值?|hp|速度|移速|speed)\s*(?:改为|调到|变为)?\s*(加倍|翻倍|乘[2-9]|[2-9]倍|加快|减慢)/ig)) {
+    const key = /速|speed/i.test(match[1]) ? 'enemySpeed' : 'enemyHp';
+    const multiplier = {加快:1.3,减慢:0.7}[match[2]] ?? Number(match[2].match(/\d/)?.[0] || 2);
+    args[key] = multiplier;
+    args[key + 'Factor'] = true;
   }
   return args;
 }

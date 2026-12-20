@@ -43,11 +43,6 @@ export function createAgent(config = {}) {
     ...(config.extraServices || {}),
   };
   const tools = new ToolRegistry(services);
-  tools.setProvider(provider);
-  tools.setReflector(reflector);
-  tools.setArtifactMemory(artifactMemory);
-  tools.setAssetLibrary(assetLibrary);
-
   const planner = config.planner || new TaskPlanner();
 
   const agent = new AgentOrchestrator({
@@ -69,7 +64,7 @@ export function createAgent(config = {}) {
   services.tools = tools;
   // Wire the orchestrator's undo manager into the tool registry so the
   // undo_redo tool can access the snapshot stacks.
-  tools.setUndoManager(agent.undoManager);
+  services.undoManager = agent.undoManager;
   tools.registerDefaults();
 
   return agent;

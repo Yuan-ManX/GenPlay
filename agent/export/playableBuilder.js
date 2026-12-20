@@ -19,6 +19,7 @@ const GAMEPLAY_DIR = path.resolve(HERE, '../../web/src/gameplay');
 
 // genre key -> gameplay module file
 export const GENRE_MODULES = {
+  weave: 'weave.js',
   shooter: 'shooter.js',
   adventure: 'adventure.js',
   rpg: 'rpg.js',
@@ -42,6 +43,7 @@ export const GENRE_MODULES = {
 };
 
 export const GENRE_LABELS = {
+  weave: '织境',
   shooter: '射击生存',
   adventure: '收集探险',
   rpg: '回合制 RPG',
@@ -65,6 +67,7 @@ export const GENRE_LABELS = {
 };
 
 const GENRE_ALIASES = {
+  织境: 'weave',
   射击: 'shooter', 冒险: 'adventure', 角色扮演: 'rpg', 回合制: 'rpg',
   解谜: 'puzzle', 拼图: 'puzzle', 对战: 'battle', 格斗: 'battle', 战斗: 'battle',
   赛车: 'racing', 模拟: 'simulation', 模拟经营: 'simulation',
@@ -393,7 +396,7 @@ ${engine}
   }
 
   function reset() {
-    state = engine.init(canvas, GAME.config || {});
+    state = engine.init(canvas, GAME.config || {}, GAME.id, state);
     over = false;
     acc = 0;
     last = performance.now();
@@ -415,7 +418,7 @@ ${engine}
     var solved = !!(state && state.solved);
     var scoreNow = state && state.score !== undefined ? state.score : 0;
     overTitle.textContent = solved ? '挑战完成' : '游戏结束';
-    overSub.textContent = '得分 ' + scoreNow + ' · 按空格或点击重新开始';
+    overSub.textContent = (state.line ? state.line + ' ' : '') + '得分 ' + scoreNow + (state.nextTitle ? ' · 按空格或点击继续' : ' · 按空格或点击重新开始');
     AUDIO.playSfx(solved ? 'onWin' : 'onLose');
     // Fold the session into the local profile and unlock any new achievements.
     var session = {
@@ -451,12 +454,13 @@ ${engine}
         var step = 1 / 60;
         while (acc >= step) {
           engine.update(state, readInput());
+          if (engine.audio) engine.audio(state, AUDIO);
           acc -= step;
         }
       }
       // A score gain plays a pickup chime (throttled to avoid spam).
       if (state.score !== undefined) {
-        if (state.score > prevScore && now - lastPickupAt > 220) {
+        if (!engine.audio && state.score > prevScore && now - lastPickupAt > 220) {
           AUDIO.playSfx('onPickup');
           lastPickupAt = now;
         }

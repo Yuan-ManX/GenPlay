@@ -1,8 +1,12 @@
+import { readTurn } from './turnStream.js';
+import { greeting, studioGuide } from '../core/studioGuide.js';
+import { modelSettings } from './modelSettings.js';
+
 /**
  * LLMProvider - Unified interface for AI chat, structured JSON, and tool use.
  *
  * Capabilities:
- *   1. Native OpenAI function-calling when API key is configured (reliable
+ *   1. Native function calling when a model is configured (reliable
  *      tool selection without fragile text-to-JSON parsing).
  *   2. Token-level streaming via chatStream() so the frontend can render
  *      the assistant reply progressively.
@@ -12,9 +16,10 @@
  */
 export class LLMProvider {
   constructor(config = {}) {
-    this.apiKey = config.apiKey || process.env.OPENAI_API_KEY || '';
-    this.baseURL = config.baseURL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
-    this.model = config.model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const settings = modelSettings();
+    this.apiKey = config.apiKey ?? settings.apiKey;
+    this.baseURL = config.baseURL || settings.baseURL;
+    this.model = config.model || settings.model;
     this.maxRetries = config.maxRetries ?? 2;
     this.requestTimeoutMs = config.requestTimeoutMs ?? 30000;
   }
@@ -96,7 +101,7 @@ export class LLMProvider {
   /**
    * Use LLM to pick a tool + arguments. Returns { tool, args } or null.
    *
-   * When the API key is set this prefers OpenAI's native tool-calling
+   * When the API key is set this prefers the native tool-calling
    * format (function declarations + tool_calls in the response), which is
    * far more reliable than prompting for JSON. The text-JSON path remains
    * as a secondary fallback for endpoints that lack function-calling.
@@ -178,30 +183,13 @@ export class LLMProvider {
       return '我可以打开节点可视化编辑器，用连线方式编排游戏逻辑，也支持从 DSL 脚本导入。';
     }
     if (/(帮助|help|你能做什么|功能|怎么用)/i.test(lower)) {
-      return [
-        '我是 GenPlay AI 游戏创作助手，可以帮你完成以下工作：',
-        '  💡 创意灵感："给我 3 个原创游戏概念"',
-        '  🎮 创建游戏："创建一个叫星空冒险的射击游戏"（支持 20 种玩法）',
-        '  ✏️  编辑游戏："修改 game#xxx 把玩家速度调高"',
-        '  🎨 主题风格："对 game#xxx 应用赛博朋克风格"',
-        '  📝 场景剧情："给 game#xxx 加一个太空站关卡剧情"',
-        '  🧱 生成关卡/NPC/资源："给 game#xxx 生成地城关卡" / "做 3 个角色"',
-        '  🔧 安装片段："给 game#xxx 加二段跳" / "加Boss波次"',
-        '  🕸️ 节点编辑："打开节点图" / "从DSL导入"',
-        '  🔍 资产库："搜索像素风主题"',
-        '  🌍 社区探索："看看热门作品"',
-        '  🔧 一键打磨："优化 game#xxx" 快速迭代润色',
-        '  🐛 调试运行："运行 game#xxx" / "排查 game#xxx 的问题"',
-        '  🚀 发布上线："发布 game#xxx"',
-      ].join('\n');
+      return studioGuide;
     }
-    if (/你好|hi|hello/i.test(lower)) {
-      return '你好！我是 GenPlay AI 助手。告诉我你想做什么游戏，我会帮你从零创建、编辑、调试并发布上线 🎮';
-    }
+    if (/你好|hi|hello/i.test(lower)) return greeting;
     if (/谢谢|thanks|thx/i.test(lower)) {
       return '不客气！随时可以告诉我下一步想调整什么，我们一起把游戏做好 ✨';
     }
-    return '你好，这里是 GenPlay Agent。我可以创建游戏、编辑规则参数、运行试玩、调试排错、应用主题、生成关卡/NPC/资源、安装代码片段、节点图编辑、资产库搜索、社区探索、一键打磨和发布上线。告诉我你想创作什么。';
+    return greeting;
   }
 
   fallbackJson(userMessage, schema) {
@@ -425,7 +413,7 @@ export class LLMProvider {
   // Native function-calling
   // ------------------------------------------------------------------
   /**
-   * Send messages with OpenAI-style function declarations and parse the
+   * Send messages with function declarations and parse the
    * tool_calls response. Returns { tool, args } when the model picks a
    * tool, or null when it replies with plain text. Throws on transport
    * errors so callers can fall back to text-based tool picking.
@@ -449,7 +437,7 @@ export class LLMProvider {
     const choice = data?.choices?.[0];
     if (!choice) return null;
 
-    // Prefer tool_calls (OpenAI native), then function_call (legacy v1).
+    // Prefer tool_calls, then the legacy function_call format.
     const toolCalls = choice.message?.tool_calls;
     if (Array.isArray(toolCalls) && toolCalls.length) {
       const call = toolCalls[0];
@@ -528,49 +516,34 @@ export class LLMProvider {
    * for each delta. Returns { fullText } with the concatenated content.
    * Used by chatStream() so the frontend can render tokens live.
    */
-  async _rawStream(payload, onToken) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs * 4);
-    let fullText = '';
-    try {
-      const res = await fetch(`${this.baseURL}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      if (!res.ok) throw new Error(`LLM HTTP ${res.status}: ${await res.text()}`);
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx;
-        while ((idx = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, idx).trim();
-          buffer = buffer.slice(idx + 1);
-          if (!line || !line.startsWith('data:')) continue;
-          const payloadStr = line.slice(5).trim();
-          if (payloadStr === '[DONE]') continue;
-          try {
-            const json = JSON.parse(payloadStr);
-            const delta = json?.choices?.[0]?.delta?.content || '';
-            if (delta) {
-              fullText += delta;
-              if (typeof onToken === 'function') onToken(delta);
-            }
-          } catch (_) { /* keep draining */ }
-        }
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-    return { fullText };
+  async _rawStream(payload, onToken, signal) {
+    const timeout = AbortSignal.timeout(this.requestTimeoutMs);
+    const requestSignal = signal ? AbortSignal.any([signal,timeout]) : timeout;
+    requestSignal.throwIfAborted();
+    const response = await fetch(`${this.baseURL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: requestSignal,
+    });
+    if (!response.ok || !response.body) throw new Error('模型请求未完成');
+    const { text, calls } = await readTurn(response, requestSignal, onToken);
+    return { fullText:text, calls };
+  }
+
+  async planTurn(messages, tools, signal, onToken) {
+    const payload = {
+      model:this.model, stream:true, messages,
+      tools:tools.map(({name,description,parameters}) => ({
+        type:'function', function:{name,description,parameters},
+      })),
+      tool_choice:'auto',
+    };
+    return this._rawStream(payload, onToken, signal);
   }
 
   async _retry(fn, retries, fallback) {
