@@ -10,6 +10,7 @@
  * - expose keyword search over the whole memory for recall_memory
  */
 import fs from 'node:fs';
+import { publicRuntime } from '../../shared/genplay.js';
 import path from 'node:path';
 
 const SAVE_DEBOUNCE_MS = 1200;
@@ -47,7 +48,7 @@ export class MemoryStore {
     };
   }
 
-  push(sessionId, entry) {
+  _ensureSession(sessionId) {
     const now = Date.now();
     if (!this.sessions.has(sessionId)) {
       this.sessions.set(sessionId, {
@@ -59,7 +60,24 @@ export class MemoryStore {
         summarizedCount: 0,
       });
     }
-    const s = this.sessions.get(sessionId);
+    return this.sessions.get(sessionId);
+  }
+
+  getPlan(sessionId) {
+    return structuredClone(this.sessions.get(sessionId)?.creationPlan || null);
+  }
+
+  setPlan(sessionId,plan,durable=false) {
+    const session = this._ensureSession(sessionId);
+    session.creationPlan = structuredClone(plan);
+    session.updatedAt = Date.now();
+    if (durable && this.persistPath) this.save();
+    else this._scheduleSave();
+  }
+
+  push(sessionId, entry) {
+    const now = Date.now();
+    const s = this._ensureSession(sessionId);
     const record = { ...entry, at: entry?.at || new Date(now).toISOString() };
     s.messages.push(record);
     s.updatedAt = now;
@@ -67,7 +85,7 @@ export class MemoryStore {
       s.intents.push({ name: entry.meta.intent.name, gameId: entry.meta.currentGameId, at: new Date(now).toISOString() });
     }
     // Compress older turns once the conversation grows past the threshold.
-    if (s.messages.length > this.summarizeThreshold * 2) {
+    if (s.messages.length > Math.min(this.limit + 10,this.summarizeThreshold * 2)) {
       this.summarize(sessionId);
     }
     this.trim(sessionId);
@@ -98,6 +116,7 @@ export class MemoryStore {
 
   trim(sessionId) {
     const s = this.sessions.get(sessionId);
+    if (s && s.intents.length>40) s.intents = s.intents.slice(-40);
     if (s && s.messages.length > this.limit + 10) {
       s.messages = s.messages.slice(-this.limit);
     }
@@ -183,8 +202,12 @@ export class MemoryStore {
       for (const entry of sessions) {
         if (!entry?.sessionId || !Array.isArray(entry.messages)) continue;
         this.sessions.set(entry.sessionId, {
-          messages: entry.messages.slice(-MAX_PERSISTED_MESSAGES),
+          messages: entry.messages.slice(-MAX_PERSISTED_MESSAGES).map(message => {
+            if (message?.meta?.runtime) message.meta.runtime = publicRuntime(message.meta.runtime);
+            return message;
+          }),
           summary: entry.summary || '',
+          creationPlan: Array.isArray(entry.creationPlan?.steps) ? entry.creationPlan : null,
           intents: Array.isArray(entry.intents) ? entry.intents : [],
           createdAt: entry.createdAt || Date.now(),
           updatedAt: entry.updatedAt || Date.now(),
@@ -205,6 +228,7 @@ export class MemoryStore {
         sessions.push({
           sessionId,
           summary: s.summary || '',
+          creationPlan: s.creationPlan,
           intents: s.intents.slice(-40),
           createdAt: s.createdAt,
           updatedAt: s.updatedAt,
