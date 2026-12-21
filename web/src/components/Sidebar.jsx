@@ -1,4 +1,5 @@
 const GENRE_ICONS = {
+  weave: '✦',
   shooter: '🚀', adventure: '🗺️', rpg: '⚔️', puzzle: '🧩', battle: '🥊',
   racing: '🏎️', simulation: '🌾', platformer: '🦘', tower: '🏰', snake: '🐍',
   breakout: '🧱', maze: '🔮', rhythm: '🎵',
@@ -111,6 +112,6 @@ function labelFor(genre) {
     battle: '对战', racing: '赛车', simulation: '模拟', platformer: '平台',
     tower: '塔防', snake: '贪吃蛇', breakout: '打砖块', maze: '迷宫', rhythm: '节奏',
     roguelike: '肉鸽', deckbuilder: '卡牌', metroidvania: '银河城',
-    idle: '放置', sandbox: '沙盒', visual_novel: '视觉小说', auto_battler: '自走棋',
+    weave: '织境', idle: '放置', sandbox: '沙盒', visual_novel: '视觉小说', auto_battler: '自走棋',
   })[genre] || genre || '未知';
 }

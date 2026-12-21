@@ -1,6 +1,7 @@
 import { DEFAULT_KEYS, PALETTE, hit, circleHit, clamp, roundRect } from './engine.js';
 
 export default {
+  random: () => Math.random(),
   keys: DEFAULT_KEYS,
   hint: '方向键 / WASD 移动 · 收集金币 · 躲避敌人',
   init(canvas, config = {}) {
@@ -29,13 +30,13 @@ export default {
 
     s.frame++;
     if (s.frame % s.coinSpawn === 0) {
-      s.coins.push({ x: 20 + Math.random() * (s.W - 40), y: -18, r: 9, vy: s.coinSpeed });
+      s.coins.push({ x: 20 + this.random() * (s.W - 40), y: -18, r: 9, vy: s.coinSpeed });
     }
     s.coins.forEach((c) => (c.y += c.vy));
     s.coins = s.coins.filter((c) => c.y < s.H + 20);
 
     if (s.frame % s.enemySpawn === 0) {
-      s.enemies.push({ x: 20 + Math.random() * (s.W - 40), y: -24, w: 26, h: 26, vy: s.enemySpeed });
+      s.enemies.push({ x: 20 + this.random() * (s.W - 40), y: -24, w: 26, h: 26, vy: s.enemySpeed });
     }
     s.enemies.forEach((e) => (e.y += e.vy));
     s.enemies = s.enemies.filter((e) => e.y < s.H + 30);

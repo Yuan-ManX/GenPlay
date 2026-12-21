@@ -1,6 +1,10 @@
+import { useI18n } from '../i18n/Language.jsx';
+import {Icon} from './Icons.jsx';
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { api } from '../services/api.js';
 import events from '../services/events.js';
+import { supportsTrial } from '../gameplay/trials.js';
+import PlayEvidence from './PlayEvidence.jsx';
 import GamePreview from './GamePreview.jsx';
 import CommunityPanel from './CommunityPanel.jsx';
 import { TemplateGallery, CrewStudio } from './CreationHub.jsx';
@@ -9,6 +13,7 @@ import LibraryPanel from './LibraryPanel.jsx';
 import PlaybookMenu from './PlaybookMenu.jsx';
 
 const GENRE_OPTIONS = [
+  { key: 'weave', label: '✦ 织境 · 自由编排' },
   { key: 'adventure', label: '🗺️ 冒险' },
   { key: 'shooter', label: '🚀 射击' },
   { key: 'rpg', label: '⚔️ RPG 回合制' },
@@ -95,6 +100,7 @@ const tabsOfGroup = (groupKey) => {
 
 // Two-level tab navigation shared by the editor view and the empty-state view.
 function TabNav({ tab, onPickGroup, onPickTab, navRef }) {
+  const tr = useI18n();
   const activeGroup = groupOfTab(tab);
   return (
     <div className="tab-nav">
@@ -104,10 +110,10 @@ function TabNav({ tab, onPickGroup, onPickTab, navRef }) {
             key={g.key}
             type="button"
             className={`tab-group ${activeGroup.key === g.key ? 'active' : ''}`}
-            title={g.hint}
+            title={tr(g.hint)}
             onClick={() => onPickGroup(g.key)}
           >
-            <span>{g.icon}</span>{g.label}
+            <Icon name={{create:'create',design:'palette',operate:'settings',build:'code'}[g.key]} size={16}/>{tr(g.label)}
           </button>
         ))}
       </nav>
@@ -119,7 +125,7 @@ function TabNav({ tab, onPickGroup, onPickTab, navRef }) {
             className={`tab ${tab === t.key ? 'active' : ''} tab-${t.key}`}
             onClick={() => onPickTab(t.key)}
           >
-            <span className="tab-icon">{t.icon}</span>{t.label}
+            {tr(t.label)}
           </button>
         ))}
       </nav>
@@ -166,7 +172,8 @@ const DEFAULT_COMMUNITY_GAMES = [
   { id: 'c14', name: '节奏脉冲', author: 'BeatDropper', genre: 'rhythm', icon: '🎵', plays: 5980, likes: 422, badge: '精选' },
 ];
 
-export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessionId }) {
+export default function StudioPanel({ library, trialOpen, gameId, onGamesChange, onSelectGame, sessionId }) {
+  const tr = useI18n();
   const [form, setForm] = useState({ name: '', genre: 'adventure', description: '' });
   const [game, setGame] = useState(null);
   const [tab, setTab] = useState(() => {
@@ -186,7 +193,18 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
   const [toast, setToast] = useState(null);
   const [codeView, setCodeView] = useState({ sections: null, section: 'all' });
   const [exploreFilter, setExploreFilter] = useState('all');
-  const [stats, setStats] = useState({ total: 0, published: 0, runs: 0, genres: 0 });
+  const [surface,setSurface]=useState('play');
+  const [more,setMore]=useState(false);
+  const moreRef=useRef(null);
+  const loadToken=useRef(0);
+  useEffect(()=>{
+    if (!more) return;
+    const away=e=>{if(!moreRef.current?.contains(e.target))setMore(false);};
+    const key=e=>{if(e.key==='Escape')setMore(false);};
+    document.addEventListener('pointerdown',away);
+    document.addEventListener('keydown',key);
+    return ()=>{document.removeEventListener('pointerdown',away);document.removeEventListener('keydown',key);};
+  },[more]);
   const [aiSuggestions, setAiSuggestions] = useState([]);
   const [playtestReport, setPlaytestReport] = useState(null);
   const [flashField, setFlashField] = useState(null);
@@ -235,114 +253,103 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
     return () => window.removeEventListener('keydown', handler);
   }, [tab]);
 
-  useEffect(() => { if (gameId) loadGame(gameId); }, [gameId]);
-
-  // Load overall stats for dashboard
   useEffect(() => {
-    (async () => {
-      try {
-        const data = await api.listGames();
-        const games = data.games || [];
-        setStats({
-          total: games.length,
-          published: games.filter((g) => g.status === 'published').length,
-          runs: games.reduce((s, g) => s + (g.runCount || 0), 0),
-          genres: new Set(games.map((g) => g.genre)).size,
-        });
-      } catch (e) { /* noop */ }
-    })();
-  }, [gameId]);
+    setSurface('play');setMore(false);setPlayableInfo(null);setPlaytestReport(null);setAiSuggestions([]);
+    setGame(null);
+    if(gameId) loadGame(gameId);
+    else loadToken.current++;
+  },[gameId]);
 
   // ---- Agent event-driven live sync ----
   useEffect(() => {
     const offs = [];
     offs.push(events.on('studio:refresh-game', ({ gameId: id }) => {
       if (id && (!game || game.id === id)) loadGame(id);
-      flash('已应用变更');
+      flash(tr("已应用变更"));
     }));
     offs.push(events.on('studio:patch-config', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
-      else setGame((g) => g ? ({ ...g, config: payload.after }) : g);
+      else setGame((g) => g ? ({ ...g, config: payload.after ?? payload }) : g);
       setTab('config');
-      flash(`配置已更新：${payload.changes?.join(' · ')}`);
+      flash(tr("配置已更新：{value}", { value: payload.changes?.join(' · ') }));
     }));
     offs.push(events.on('studio:set-theme', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, theme: payload }) : g);
       setTab('theme');
-      flash(`已应用「${payload.name}」主题`);
+      flash(tr("已应用「{name}」主题", { name: payload.name }));
     }));
     offs.push(events.on('studio:set-scenario', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, scenario: payload }) : g);
       setTab('scenario');
-      flash(`剧情《${payload.title}》已写入`);
+      flash(tr("剧情《{title}》已写入", { title: payload.title }));
     }));
     offs.push(events.on('studio:focus-code', ({ gameId: id, payload }) => {
       setCodeView({ sections: payload.sections, section: payload.section || 'all' });
       setTab('code');
       if (!game || game.id !== id) loadGame(id);
-      flash('已定位到代码快照');
+      flash(tr("已定位到代码快照"));
     }));
     offs.push(events.on('studio:apply-diff', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       setTab('debug');
-      flash(payload.applied ? '问题已自动修复' : '已输出诊断报告');
+      flash(payload.applied ? tr("问题已自动修复") : tr("已输出诊断报告"));
     }));
     offs.push(events.on('studio:set-meta', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, meta: payload.meta || payload }) : g);
       setTab('meta');
-      flash('游戏元设置已更新');
+      flash(tr("游戏元设置已更新"));
     }));
     // Achievements patch (manage_achievements tool).
     offs.push(events.on('studio:patch-achievements', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, meta: { ...(g.meta || {}), achievements: payload.achievements } }) : g);
       setTab('meta');
-      flash(`成就列表已更新（${payload.action}）`);
+      flash(tr("成就列表已更新（{action}）", { action: payload.action }));
     }));
     // Particle effects patch (manage_vfx tool).
     offs.push(events.on('studio:patch-vfx', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, vfx: payload.vfx }) : g);
       setTab('systems');
-      flash(`粒子特效已更新（${payload.action}）`);
+      flash(tr("粒子特效已更新（{action}）", { action: payload.action }));
     }));
     // Environment ambience (manage_environment tool).
     offs.push(events.on('studio:set-environment', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, environment: payload.environment }) : g);
       setTab('systems');
-      flash('环境氛围已更新');
+      flash(tr("环境氛围已更新"));
     }));
     // Quests patch (manage_quests tool).
     offs.push(events.on('studio:patch-quests', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, quests: payload.quests }) : g);
       setTab('systems');
-      flash(`任务列表已更新（${payload.action}）`);
+      flash(tr("任务列表已更新（{action}）", { action: payload.action }));
     }));
     // Economy patch (manage_economy tool).
     offs.push(events.on('studio:patch-economy', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, economy: payload.economy }) : g);
       setTab('systems');
-      flash(`经济系统已更新（${payload.action}）`);
+      flash(tr("经济系统已更新（{action}）", { action: payload.action }));
     }));
     // Scenes patch (manage_scenes tool).
     offs.push(events.on('studio:patch-scenes', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, scenes: payload.scenes }) : g);
       setTab('scenario');
-      flash(`场景列表已更新（${payload.action}）`);
+      flash(tr("场景列表已更新（{action}）", { action: payload.action }));
     }));
     // Leaderboards patch (manage_leaderboard tool).
     offs.push(events.on('studio:patch-leaderboards', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, meta: { ...(g.meta || {}), leaderboards: payload.boards } }) : g);
       setTab('meta');
-      flash(`排行榜已更新（${payload.action}）`);
+      flash(tr("排行榜已更新（{action}）", { action: payload.action }));
     }));
     // Audio patch (manage_audio tool).
     offs.push(events.on('studio:patch-audio', ({ gameId: id, payload }) => {
@@ -352,94 +359,94 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
         setGame((g) => g ? ({ ...g, audio: { ...(g.audio || {}), [field]: payload[field] } }) : g);
       }
       setTab('assets');
-      flash(`音频已更新（${payload.kind}.${payload.action}）`);
+      flash(tr("音频已更新（{kind}.{action}）", { kind: payload.kind, action: payload.action }));
     }));
     // Story generation (generate_story tool).
     offs.push(events.on('studio:set-story', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, story: payload.story }) : g);
       setTab('scenario');
-      flash(`已生成剧情《${payload.story?.title}》`);
+      flash(tr("已生成剧情《{title}》", { title: payload.story?.title }));
     }));
     // Performance profile (profile_game tool).
     offs.push(events.on('studio:show-profile', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, lastProfile: payload }) : g);
       setTab('analytics');
-      flash(`性能评估：${payload.grade} 级（${payload.score} 分）`);
+      flash(tr("性能评估：{grade} 级（{score} 分）", { grade: payload.grade, score: payload.score }));
     }));
     // Lint report (lint_scripts tool).
     offs.push(events.on('studio:show-lint', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, lastLint: payload }) : g);
       setTab('scripts');
-      flash(`脚本检查：${payload.summary.errors} 错误，${payload.summary.warnings} 警告`);
+      flash(tr("脚本检查：{errors} 错误，{warnings} 警告", { errors: payload.summary.errors, warnings: payload.summary.warnings }));
     }));
     // Accessibility audit (audit_accessibility tool).
     offs.push(events.on('studio:show-accessibility', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, lastAccessibility: payload }) : g);
       setTab('analytics');
-      flash(`无障碍评估：${payload.grade} 级（${payload.score} 分）`);
+      flash(tr("无障碍评估：{grade} 级（{score} 分）", { grade: payload.grade, score: payload.score }));
     }));
     // Progression design (design_progression tool).
     offs.push(events.on('studio:set-progression', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, progression: payload.progression }) : g);
       setTab('scenario');
-      flash(`已设计 ${payload.progression?.levelCount} 关进度`);
+      flash(tr("已设计 {levelCount} 关进度", { levelCount: payload.progression?.levelCount }));
     }));
     // Checkpoint state (checkpoint_state tool).
     offs.push(events.on('studio:save-checkpoint', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, checkpoints: payload.checkpoints }) : g);
       if (game && game.id === id) events.emit('runtime:save-checkpoint', { gameId: id, checkpoint: payload.checkpoint });
-      flash(`已保存检查点「${payload.checkpoint?.name}」`);
+      flash(tr("已保存检查点「{name}」", { name: payload.checkpoint?.name }));
     }));
     offs.push(events.on('studio:load-checkpoint', ({ gameId: id, payload }) => {
       if (game && game.id === id) events.emit('runtime:load-checkpoint', { gameId: id, checkpoint: payload.checkpoint });
-      flash(`已加载检查点「${payload.checkpoint?.name}」`);
+      flash(tr("已加载检查点「{name}」", { name: payload.checkpoint?.name }));
     }));
     offs.push(events.on('studio:list-checkpoints', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, checkpoints: payload.checkpoints }) : g);
-      flash(`共 ${payload.checkpoints?.length || 0} 个检查点`);
+      flash(tr("共 {count} 个检查点", { count: payload.checkpoints?.length || 0 }));
     }));
     offs.push(events.on('studio:delete-checkpoint', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, checkpoints: payload.checkpoints }) : g);
-      flash('检查点已删除');
+      flash(tr("检查点已删除"));
     }));
     offs.push(events.on('studio:clear-checkpoints', ({ gameId: id }) => {
       if (game && game.id === id) setGame((g) => g ? ({ ...g, checkpoints: [] }) : g);
-      flash('已清除所有检查点');
+      flash(tr("已清除所有检查点"));
     }));
     // Fun factor analysis (analyze_fun_factor tool).
     offs.push(events.on('studio:show-fun-factor', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, lastFunFactor: payload }) : g);
       setTab('analytics');
-      flash(`趣味评估：${payload.grade} 级（${payload.total} 分）`);
+      flash(tr("趣味评估：{grade} 级（{total} 分）", { grade: payload.grade, total: payload.total }));
     }));
     // Tutorial generation (generate_tutorial tool).
     offs.push(events.on('studio:show-tutorial', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, tutorial: payload.tutorial }) : g);
       setTab('scenario');
-      flash(`已生成 ${payload.tutorial?.steps?.length || 0} 步教程`);
+      flash(tr("已生成 {count} 步教程", { count: payload.tutorial?.steps?.length || 0 }));
     }));
     // Game template creation (generate_game_template tool).
     offs.push(events.on('studio:load-game', ({ gameId: id, payload }) => {
       loadGame(id);
       setTab('config');
-      flash(`已从模板创建游戏「${payload?.name}」`);
+      flash(tr("已从模板创建游戏「{name}」", { name: payload?.name }));
     }));
     // Runtime control (control_runtime tool) — forward to the preview.
     offs.push(events.on('studio:runtime-command', ({ gameId: id, payload }) => {
       if (game && game.id === id) {
         events.emit('runtime:command', { gameId: id, ...payload });
       }
-      flash(`运行时控制：${payload.command}`);
+      flash(tr("运行时控制：{command}", { command: payload.command }));
     }));
     offs.push(events.on('studio:add-asset', ({ gameId: id, payload }) => {
       // generate_asset emits the full payload; only the asset itself belongs
@@ -448,27 +455,27 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, assets: [...(g.assets || []), asset] }) : g);
       setTab('assets');
-      flash(`已添加资产：${asset?.name || 'asset'}`);
+      flash(tr("已添加资产：{name}", { name: asset?.name || 'asset' }));
     }));
     offs.push(events.on('studio:add-npc', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, npcs: [...(g.npcs || []), payload] }) : g);
       setTab('assets');
-      flash(`角色「${payload.name}」加入游戏`);
+      flash(tr("角色「{name}」加入游戏", { name: payload.name }));
     }));
     offs.push(events.on('studio:update-nodes', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, nodeGraph: payload }) : g);
       setTab('nodes');
-      flash('节点图已更新');
+      flash(tr("节点图已更新"));
     }));
     // Agent-driven tab navigation (e.g. analytics tool opens analytics tab).
     // Unknown keys are ignored so the tab bar never ends up with nothing
     // selected; the legacy "preview" alias runs the game instead.
     offs.push(events.on('studio:open-tab', ({ tab: t }) => {
       if (!t) return;
-      if (t === 'preview') { runGameRef.current?.(); return; }
-      if (TABS.some((x) => x.key === t)) setTab(t);
+      if (t === 'preview') { setSurface('play'); runGameRef.current?.(); return; }
+      if (TABS.some((x) => x.key === t)) {setSurface('edit');setTab(t);}
     }));
     // Keyboard shortcut: Ctrl+S triggers save.
     offs.push(events.on('studio:save-game', () => {
@@ -480,39 +487,40 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       else setGame((g) => g ? ({ ...g, config: patchField(g.config, payload.path, payload.after) }) : g);
       setTab('config');
       triggerFlash(payload.path);
-      flash(payload.readOnly ? `读取 ${payload.path} = ${JSON.stringify(payload.after)}` : `已修改 ${payload.path} → ${JSON.stringify(payload.after)}`);
+      flash(payload.readOnly ? tr("读取 {path} = {value}", { path: payload.path, value: JSON.stringify(payload.after) }) : tr("已修改 {path} → {value}", { path: payload.path, value: JSON.stringify(payload.after) }));
     }));
     // Script section edit (edit_script tool).
     offs.push(events.on('studio:patch-script', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, scriptSections: { ...(g.scriptSections || {}), [payload.section]: payload.after } }) : g);
       setTab('scripts');
-      flash(`已生成 ${payload.section} 脚本（${payload.diff?.length || 0} 行变更）`);
+      flash(tr("已生成 {section} 脚本（{count} 行变更）", { section: payload.section, count: payload.diff?.length || 0 }));
     }));
     // NPC add/update/remove (manage_npc tool).
     offs.push(events.on('studio:patch-npcs', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, npcs: payload.npcs }) : g);
       setTab('assets');
-      flash(`NPC 列表已更新（${payload.action}）`);
+      flash(tr("NPC 列表已更新（{action}）", { action: payload.action }));
     }));
     // Asset add/update/remove (manage_asset tool).
     offs.push(events.on('studio:patch-assets', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
       else setGame((g) => g ? ({ ...g, assets: payload.assets }) : g);
       setTab('assets');
-      flash(`资产列表已更新（${payload.action}）`);
+      flash(tr("资产列表已更新（{action}）", { action: payload.action }));
     }));
     // Playtest report (play_test tool).
-    offs.push(events.on('studio:show-playtest', ({ gameId: id, payload }) => {
-      setPlaytestReport(payload);
-      setTab('analytics');
-      flash(`模拟完成：得分 ${payload.score}，${payload.issues?.length || 0} 项问题`);
+    offs.push(events.on('studio:show-playtest', ({ gameId: id, payload, background }) => {
+      setPlaytestReport({ ...payload, gameId: id });
+      if (background) return;
+      setTab('debug');
+      flash(tr("模拟完成：得分 {score}，{count} 项问题", { score: payload.score, count: payload.issues?.length || 0 }));
     }));
     // AI suggestions (ai_suggest tool).
     offs.push(events.on('studio:show-suggestions', ({ gameId: id, payload }) => {
       setAiSuggestions(payload.suggestions || []);
-      flash(`已生成 ${payload.suggestions?.length || 0} 条改进建议`);
+      flash(tr("已生成 {count} 条改进建议", { count: payload.suggestions?.length || 0 }));
     }));
     // Composed music tracks (compose_music tool).
     offs.push(events.on('studio:patch-music', ({ gameId: id, payload }) => {
@@ -520,7 +528,7 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       else setGame((g) => g ? ({ ...g, audio: { ...(g.audio || {}), composed: payload.tracks } }) : g);
       setComposedTracks(payload.tracks);
       setTab('assets');
-      flash(`已作曲 ${payload.tracks?.length || 0} 首背景音乐`);
+      flash(tr("已作曲 {count} 首背景音乐", { count: payload.tracks?.length || 0 }));
     }));
     // Dialogue tree generation (generate_dialogue_tree tool).
     offs.push(events.on('studio:patch-dialogue', ({ gameId: id, payload }) => {
@@ -534,7 +542,7 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       }
       setDialogueTrees(payload.tree);
       setTab('scenario');
-      flash(`已生成对话树「${payload.tree?.title}」（${payload.tree?.nodeCount} 节点）`);
+      flash(tr("已生成对话树「{title}」（{nodeCount} 节点）", { title: payload.tree?.title, nodeCount: payload.tree?.nodeCount }));
     }));
     // Undo/redo status updates (undo_redo tool).
     offs.push(events.on('studio:undo-status', ({ gameId: id, payload }) => {
@@ -546,7 +554,7 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
     // Standalone playable build (build_playable tool).
     offs.push(events.on('studio:playable-ready', ({ gameId: id, payload }) => {
       if (!game || game.id === id) setPlayableInfo(payload);
-      flash(`已构建可玩 HTML：${payload?.fileName || 'game.html'}（${payload?.sizeKb || 0} KB）`);
+      flash(tr("已构建可玩 HTML：{fileName}（{sizeKb} KB）", { fileName: payload?.fileName || 'game.html', sizeKb: payload?.sizeKb || 0 }));
     }));
     // Keyboard shortcut signals from App.jsx.
     offs.push(events.on('chat:trigger-undo', () => {
@@ -561,18 +569,20 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       if (payload?.blueprint) {
         setCrewBlueprint(payload);
         setTab('crew');
-        flash(`创作团蓝图《${payload.blueprint.title || '未命名'}》已就绪，可在创作团页签落地`);
+        flash(tr("创作团蓝图《{title}》已就绪，可在创作团页签落地", { title: payload.blueprint.title || tr('未命名') }));
       }
     }));
     return () => offs.forEach((f) => f && f());
-  }, [game?.id]);
+  }, [game?.id, tr]);
 
   const loadGame = async (id) => {
+    const token=++loadToken.current;
     try {
       const data = await api.getGame(id);
+      if(token!==loadToken.current) return;
       setGame(data.game);
       setRunResult(data.game.lastRun || null);
-    } catch (err) { console.error(err); }
+    } catch (err) { console.error('操作未完成'); }
   };
 
   const flash = (msg) => {
@@ -591,13 +601,16 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
     if (!form.name.trim()) return;
     setLoading(true);
     try {
-      const data = await api.createGame(form);
+      const data = form.genre === 'weave'
+        ? (await api.editorAction('weave_world', { name: form.name, brief: form.description }, sessionId)).result
+        : await api.createGame(form);
+      if (!data.game) throw new Error(data.error || tr("未能创建作品"));
       setForm({ name: '', genre: 'adventure', description: '' });
       setGame(data.game);
       onSelectGame?.(data.game.id);
       onGamesChange?.();
-      flash('游戏创建成功');
-    } catch (err) { alert(`创建失败: ${err.message}`); }
+      flash(tr("游戏创建成功"));
+    } catch (err) { alert(tr("创建失败: {message}", { message: err.message })); }
     finally { setLoading(false); }
   };
 
@@ -612,8 +625,8 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       });
       setGame(data.game);
       onGamesChange?.();
-      flash('已保存');
-    } catch (err) { alert(`保存失败: ${err.message}`); }
+      flash(tr("已保存"));
+    } catch (err) { alert(tr("保存失败: {message}", { message: err.message })); }
   };
   // Keep ref in sync so keyboard shortcut can call the latest saveGame.
   saveGameRef.current = saveGame;
@@ -624,25 +637,25 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       const data = await api.runGame(game.id);
       setRunResult(data.result);
       loadGame(game.id);
-      flash(data.result.status === 'ok' ? '运行成功' : '存在告警');
-    } catch (err) { alert(`运行失败: ${err.message}`); }
+      flash(data.result.status === 'ok' ? tr("运行成功") : tr("存在告警"));
+    } catch (err) { alert(tr("运行失败: {message}", { message: err.message })); }
   };
   runGameRef.current = runGame;
 
   const publishGame = async () => {
     if (!game) return;
-    if (!confirm(`确认发布游戏「${game.name}」？`)) return;
+    if (!confirm(tr("确认发布游戏「{name}」？",{name:game.name}))) return;
     try {
       const data = await api.publishGame(game.id);
       setGame(data.game);
       onGamesChange?.();
-      flash(`发布成功！`);
-    } catch (err) { alert(`发布失败: ${err.message}`); }
+      flash(tr("发布成功！"));
+    } catch (err) { alert(tr("发布失败: {message}", { message: err.message })); }
   };
 
   const deleteGame = async () => {
     if (!game) return;
-    if (!confirm(`确定删除游戏「${game.name}」？`)) return;
+    if (!confirm(tr("确定删除《{name}》？此操作不可撤销。",{name:game.name}))) return;
     await api.deleteGame(game.id);
     setGame(null); setRunResult(null);
     onSelectGame?.(null);
@@ -654,6 +667,11 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
     if (!game?.id) return;
     try {
       const res = await api.editorAction(tool, { gameId: game.id, ...args }, sessionId);
+      if (res.result?.ok === false && !res.result.editorActions?.length) throw new Error(res.result.error || tr("操作失败"));
+      if (tool === 'play_test') {
+        events.emit('studio:show-playtest', { gameId: game.id, payload: res.result.editorActions[0].payload });
+        return;
+      }
       events.emit('studio:refresh-game', { gameId: game.id });
       loadGame(game.id);
       onGamesChange?.();
@@ -675,7 +693,7 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       const res = await api.editorAction('ai_suggest', { gameId: game.id }, sessionId);
       const sugs = res.result?.suggestions || [];
       setAiSuggestions(sugs);
-      flash(`已生成 ${sugs.length} 条改进建议`);
+      flash(tr("已生成 {count} 条改进建议", { count: sugs.length }));
     } catch (err) { alert(err.message); }
   };
 
@@ -686,14 +704,14 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       const res = action === 'undo' ? await api.undoGame(game.id) : await api.redoGame(game.id);
       if (res.ok) {
         loadGame(game.id);
-        flash(res.summary || (action === 'undo' ? '已撤销' : '已重做'));
+        flash((tr.locale === 'zh-CN' && res.summary) || (action === 'undo' ? tr("已撤销") : tr("已重做")));
         // Refresh undo status
         try {
           const statusRes = await api.editorAction('undo_redo', { gameId: game.id, action: 'peek' }, sessionId);
           if (statusRes.result?.status) setUndoStatus(statusRes.result.status);
         } catch (_) {}
       } else {
-        flash(res.error || '操作失败');
+        flash(res.error || tr("操作失败"));
       }
     } catch (err) { flash(err.message); }
   };
@@ -705,9 +723,9 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       const res = await api.composeMusic(game.id, { mood: mood || undefined });
       if (res.ok) {
         setComposedTracks(res.tracks);
-        flash(res.summary || '已生成背景音乐');
+        flash((tr.locale === 'zh-CN' && res.summary) || tr("已生成背景音乐"));
       } else {
-        flash(res.error || '作曲失败');
+        flash(res.error || tr("作曲失败"));
       }
     } catch (err) { flash(err.message); }
   };
@@ -719,9 +737,9 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       const res = await api.generateDialogueTree(game.id);
       if (res.ok) {
         setDialogueTrees(res.tree);
-        flash(res.summary || '已生成对话树');
+        flash((tr.locale === 'zh-CN' && res.summary) || tr("已生成对话树"));
       } else {
-        flash(res.error || '生成失败');
+        flash(res.error || tr("生成失败"));
       }
     } catch (err) { flash(err.message); }
   };
@@ -732,7 +750,7 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
     try {
       const built = await api.buildPlayable(game.id);
       if (!built.ok || !built.html) {
-        flash(built.error || '构建失败');
+        flash(built.error || tr("构建失败"));
         return;
       }
       const blob = new Blob([built.html], { type: 'text/html;charset=utf-8' });
@@ -745,7 +763,7 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       setPlayableInfo(built);
-      flash(`已导出可玩文件 ${built.fileName}（${built.sizeKb} KB）`);
+      flash(tr("已导出可玩文件 {fileName}（{sizeKb} KB）", { fileName: built.fileName, sizeKb: built.sizeKb }));
     } catch (err) { flash(err.message); }
   };
 
@@ -799,160 +817,77 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
         }
       }
       setMusicPlaying(track.name);
-      flash(`播放「${track.name}」`);
-    } catch (err) { flash('播放失败：' + err.message); }
+      flash(tr("播放「{name}」", { name: track.name }));
+    } catch (err) { flash(tr("播放失败：") + err.message); }
   };
 
   return (
     <div className="studio-panel cool-panel">
-      <header className="panel-header cool-header">
-        <div className="panel-title-row">
-          <span className="panel-accent cool-dot" />
-          <h2>创作工坊</h2>
-        </div>
-        <span className="panel-hint">AI 原生 · 多引擎游戏编辑器</span>
-      </header>
-
-      {toast && <div className="studio-toast fade-in-slide">{toast}</div>}
-
-      {/* Dashboard hero - only show when no game is selected */}
-      {!game && (
-        <section className="dashboard-hero">
-          <span className="hero-badge">✨ AI 原生创作平台</span>
-          <h1>自然语言驱动，创意即刻生成</h1>
-          <p className="hero-sub">
-            GenPlay 融合全能 Agent 智能体，一句话即可完成从创意构思、关卡生成、角色设计、数值平衡到发布上线的全流程。
-            13 类经典 + 7 类创新玩法引擎，实时预览、一键调试。
-          </p>
-          <div className="hero-actions">
-            <button className="btn-primary pulse-on-hover" onClick={() => {
-              document.querySelector('.create-row input')?.focus();
-            }}>✨ 从零创建游戏</button>
-            <button className="btn-ghost" onClick={() => setTab('templates')}>🧩 模板库</button>
-            <button className="btn-ghost" onClick={() => setTab('library')}>📚 作品库</button>
-            <button className="btn-ghost" onClick={() => setTab('explore')}>🌐 探索社区作品</button>
-            <button className="btn-ghost" onClick={() => runEditorAction('creative_ideate') || flash('请先选择游戏或在左侧对话')}>
-              💡 生成创意
-            </button>
-          </div>
-          <div className="hero-stats">
-            <div className="hero-stat">
-              <div className="hero-stat-num">{stats.total}</div>
-              <div className="hero-stat-label">游戏总数</div>
-            </div>
-            <div className="hero-stat">
-              <div className="hero-stat-num">{stats.published}</div>
-              <div className="hero-stat-label">已发布</div>
-            </div>
-            <div className="hero-stat">
-              <div className="hero-stat-num">{stats.runs}</div>
-              <div className="hero-stat-label">累计运行</div>
-            </div>
-            <div className="hero-stat">
-              <div className="hero-stat-num">{stats.genres}</div>
-              <div className="hero-stat-label">玩法引擎</div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Create form */}
+      {toast && <div className="studio-toast fade-in-slide" role="status">{toast}</div>}
+      {!game && <>
+      <header className="panel-header"><div className="panel-title-row"><Icon name="panel"/><h2>{tr("创作工坊")}</h2></div></header>
       <section className="create-box">
-        <h3>✨ 新建游戏</h3>
+        <h3><Icon name="plus"/> {tr("新建游戏")}</h3>
         <div className="create-row">
-          <input placeholder="游戏名称" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input placeholder={tr("游戏名称")} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <select value={form.genre} onChange={(e) => setForm({ ...form, genre: e.target.value })}>
-            {GENRE_OPTIONS.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+            {GENRE_OPTIONS.map((g) => <option key={g.key} value={g.key}>{tr(g.label.slice(g.label.indexOf(' ')+1))}</option>)}
           </select>
           <button className="btn-primary pulse-on-hover" onClick={createGame} disabled={loading}>
-            {loading ? '创建中…' : '＋ 创建'}
+            {loading ? tr("创建中…") : tr("＋ 创建")}
           </button>
         </div>
-        <input className="create-desc" placeholder="游戏描述（可选，例如：星际冒险、太空站救援）"
+        <input className="create-desc" placeholder={tr("游戏描述（可选，例如：星际冒险、太空站救援）")}
           value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-      </section>
+      </section></>}
 
       {!game ? (
         <>
-          {tab === 'explore' ? (
-            <section style={{ margin: '0 28px 28px' }}>
-              <TabExplore
-                exploreFilter={exploreFilter}
-                setExploreFilter={setExploreFilter}
-                onPick={(g) => alert(`打开社区作品: ${g.name}\n(示例社区展示，正式发布后可直接导入或试玩)`)}
-              />
-            </section>
-          ) : tab === 'templates' || tab === 'crew' || tab === 'profile' || tab === 'library' ? (
-            <section style={{ margin: '0 28px 28px' }}>
-              <nav className="tabs" style={{ marginBottom: 14 }}>
-                {TABS.filter((t) => ['library', 'templates', 'crew', 'profile', 'explore'].includes(t.key)).map((t) => (
-                  <button key={t.key} className={`tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>
-                    <span className="tab-icon">{t.icon}</span>{t.label}
-                  </button>
-                ))}
-              </nav>
-              {tab === 'library' && <LibraryPanel selectedGameId={null} onSelectGame={onSelectGame} onGamesChange={onGamesChange} flash={flash} />}
-              {tab === 'templates' && <TemplateGallery onGamesChange={onGamesChange} onSelectGame={onSelectGame} flash={flash} />}
-              {tab === 'crew' && <CrewStudio onGamesChange={onGamesChange} onSelectGame={onSelectGame} crewBlueprint={crewBlueprint} flash={flash} />}
-              {tab === 'profile' && <ProfilePanel flash={flash} />}
-            </section>
-          ) : (
-            <div className="edit-empty">
-              <div className="empty-emoji bounce">🎮</div>
-              <p>从左侧选择游戏，或在上方创建一个新游戏开始创作。</p>
-              <p className="edit-empty-sub">所有编辑器操作也可以在左侧 Agent 中用自然语言控制。</p>
-              <div className="quick-prompts" style={{ marginTop: 24 }}>
-                <button className="chip" onClick={() => setTab('library')}>📚 打开作品库</button>
-                <button className="chip" onClick={() => setTab('templates')}>🧩 从模板快速起稿</button>
-                <button className="chip" onClick={() => setTab('crew')}>🎬 召集创作团构思</button>
-                <button className="chip" onClick={() => setTab('explore')}>🌐 浏览社区作品</button>
-              </div>
-            </div>
-          )}
+          <div className="gp-browse">
+            <nav className="tabs">
+              {TABS.filter(t=>['library','templates','crew','profile','explore'].includes(t.key)).map(t=>
+                <button key={t.key} className={'tab '+((['library','crew','profile','explore'].includes(tab)?tab:'templates')===t.key?'active':'')} onClick={()=>setTab(t.key)}>{tr(t.label)}</button>
+              )}
+            </nav>
+            {tab==='library'? <LibraryPanel onSelectGame={onSelectGame} onGamesChange={onGamesChange} flash={flash}/>
+            :tab==='explore'? <CommunityPanel/>
+            :tab==='crew'? <CrewStudio onGamesChange={onGamesChange} onSelectGame={onSelectGame} crewBlueprint={crewBlueprint} flash={flash}/>
+            :tab==='profile'? <ProfilePanel flash={flash}/>
+            : <TemplateGallery onGamesChange={onGamesChange} onSelectGame={onSelectGame} flash={flash}/>}
+          </div>
         </>
       ) : (
-        <section className="studio-split">
-          {/* ---------- Left: Editor column ---------- */}
-          <div className="editor-col">
-            <div className="edit-head">
-              <div>
-                <h3>{game.name}</h3>
-                <div className="edit-sub">
-                  <span className={`chip-tag st-${game.status}`}>
-                    {game.status === 'published' ? '已发布' : '草稿'}
-                  </span>
-                  <span className="chip-tag chip-genre">
-                    {GENRE_OPTIONS.find((g) => g.key === game.genre)?.label || game.genre}
-                  </span>
-                  {game.theme?.name && <span className="chip-tag chip-theme">🎨 {game.theme.name}</span>}
-                  {game.scenario?.title && <span className="chip-tag chip-scenario">📖 {game.scenario.title}</span>}
-                </div>
-              </div>
-              <div className="edit-actions">
-                <button className="btn-ghost" onClick={saveGame}>💾 保存</button>
-                <button className="btn-ghost" onClick={runGame}>▶ 运行</button>
-                <button className="btn-ghost" onClick={publishGame}>🚀 发布</button>
-                <button className="btn-ghost" onClick={fetchSuggestions}>💡 AI 建议</button>
-                <PlaybookMenu
-                  gameId={game.id}
-                  sessionId={sessionId}
-                  flash={flash}
-                  onFinished={() => { loadGame(game.id); onGamesChange?.(); }}
-                />
-                <button className="btn-ghost" onClick={() => runEditorAction('balance_game', { targetDifficulty: 'normal' })}>⚖️ 自动平衡</button>
-                <button className="btn-ghost" onClick={() => runEditorAction('translate_game', { targetLang: 'en' })}>🌐 翻译</button>
-                <button className="btn-ghost" onClick={() => runEditorAction('generate_story', {})}>📖 生成剧情</button>
-                <button className="btn-ghost" onClick={() => runEditorAction('profile_game', {})}>📊 性能分析</button>
-                <button className="btn-ghost" onClick={() => runEditorAction('lint_scripts', {})}>🔍 检查脚本</button>
-                <button className="btn-danger" onClick={deleteGame}>🗑️</button>
+        <section className={'studio-split gp-surface-'+surface}>
+          <div className="gp-project-bar">
+            <div className="gp-project-name"><h3 title={game.name}>{game.name}</h3><small>{game.status==='published'?tr("已发布"):tr("草稿")}</small></div>
+            <div className="gp-surface-tabs">
+              <button aria-pressed={surface==='play'} onClick={()=>setSurface('play')}><Icon name="monitor" size={16}/>{tr("预览")}</button>
+              <button aria-pressed={surface==='edit'} onClick={()=>setSurface('edit')}><Icon name="settings" size={16}/>{tr("编辑")}</button>
+            </div>
+            <div className="gp-actions">
+              <button className="btn-ghost" title={tr("保存")} onClick={saveGame}><Icon name="save" size={16}/><span>{tr("保存")}</span></button>
+              <button className="btn-ghost" title={tr("运行")} onClick={()=>{setSurface('play');runGame();}}><Icon name="play" size={15}/><span>{tr("运行")}</span></button>
+              <button className="btn-primary" onClick={publishGame}><Icon name="send" size={15}/>{tr("发布")}</button>
+              <div className="gp-more" ref={moreRef}>
+                <button className="btn-ghost" aria-expanded={more} onClick={()=>setMore(!more)} aria-label={tr("更多操作")}>•••</button>
+                {more && <div className="gp-more-list" onClick={()=>setMore(false)}>
+                  <button onClick={()=>{setSurface('edit');fetchSuggestions();}}>{tr("AI 建议")}</button>
+                  <button onClick={() => runEditorAction('balance_game', { targetDifficulty: 'normal' })}>{tr("自动平衡")}</button>
+                  <button onClick={() => runEditorAction('translate_game', { targetLang:'en' })}>{tr("翻译")}</button>
+                  <button onClick={() => runEditorAction('generate_story', {})}>{tr("生成剧情")}</button>
+                  <button onClick={() => runEditorAction('profile_game', {})}>{tr("性能分析")}</button>
+                  <button onClick={() => runEditorAction('lint_scripts', {})}>{tr("检查脚本")}</button>
+                  <button onClick={deleteGame}>{tr("删除游戏")}</button>
+                </div>}
               </div>
             </div>
-
+          </div>
+          <div className="editor-col" hidden={surface!=='edit'}>
             {aiSuggestions.length > 0 && (
               <div className="ai-suggestions-card">
                 <div className="ai-suggestions-head">
-                  <span>💡 AI 改进建议</span>
-                  <button className="btn-mini" onClick={() => setAiSuggestions([])}>收起</button>
+                  <span>{tr("💡 AI 改进建议")}</span>
+                  <button className="btn-mini" onClick={() => setAiSuggestions([])}>{tr("收起")}</button>
                 </div>
                 <div className="ai-suggestions-list">
                   {aiSuggestions.map((s, i) => (
@@ -984,14 +919,14 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
               {tab === 'assets' && <TabAssets game={game} setGame={setGame} runEditorAction={runEditorAction} />}
               {tab === 'assets' && (
                 <div className="tab-section" style={{ marginTop: 16 }}>
-                  <h4 className="tab-h">🎵 AI 原创作曲</h4>
+                  <h4 className="tab-h">{tr("🎵 AI 原创作曲")}</h4>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                    <button className="btn-primary" onClick={() => handleComposeMusic()}>🎼 自动作曲（全情绪）</button>
-                    <button className="btn-ghost" onClick={() => handleComposeMusic('calm')}>宁静</button>
-                    <button className="btn-ghost" onClick={() => handleComposeMusic('intense')}>激战</button>
+                    <button className="btn-primary" onClick={() => handleComposeMusic()}>{tr("🎼 自动作曲（全情绪）")}</button>
+                    <button className="btn-ghost" onClick={() => handleComposeMusic('calm')}>{tr("宁静")}</button>
+                    <button className="btn-ghost" onClick={() => handleComposeMusic('intense')}>{tr("激战")}</button>
                     <button className="btn-ghost" onClick={() => handleComposeMusic('boss')}>Boss</button>
-                    <button className="btn-ghost" onClick={() => handleComposeMusic('menu')}>菜单</button>
-                    <button className="btn-ghost" onClick={() => handleComposeMusic('victory')}>凯旋</button>
+                    <button className="btn-ghost" onClick={() => handleComposeMusic('menu')}>{tr("菜单")}</button>
+                    <button className="btn-ghost" onClick={() => handleComposeMusic('victory')}>{tr("凯旋")}</button>
                   </div>
                   {(composedTracks || game?.audio?.composed) && (
                     <div className="music-tracks">
@@ -1000,7 +935,7 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
                           <button className="btn-ghost btn-sm" onClick={() => playTrack(t)}>▶</button>
                           <span style={{ fontWeight: 600 }}>{t.name}</span>
                           <span style={{ opacity: 0.6, fontSize: '0.85em' }}>{t.mood} · {t.tempo} BPM · {t.key}</span>
-                          {musicPlaying === t.name && <span style={{ color: 'var(--accent,#0f0)' }}>♪ 播放中</span>}
+                          {musicPlaying === t.name && <span style={{ color: 'var(--accent,#0f0)' }}>{tr("♪ 播放中")}</span>}
                         </div>
                       ))}
                     </div>
@@ -1011,17 +946,17 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
               {tab === 'scenario' && <TabScenario game={game} runEditorAction={runEditorAction} />}
               {tab === 'scenario' && (
                 <div className="tab-section" style={{ marginTop: 16 }}>
-                  <h4 className="tab-h">🌳 分支对话树</h4>
+                  <h4 className="tab-h">{tr("🌳 分支对话树")}</h4>
                   <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-                    <button className="btn-primary" onClick={handleGenerateDialogue}>🌳 生成对话树</button>
-                    <button className="btn-ghost" onClick={() => runEditorAction('generate_dialogue_tree', {})}>通过 Agent 生成</button>
+                    <button className="btn-primary" onClick={handleGenerateDialogue}>{tr("🌳 生成对话树")}</button>
+                    <button className="btn-ghost" onClick={() => runEditorAction('generate_dialogue_tree', {})}>{tr("通过 Agent 生成")}</button>
                   </div>
                   {(dialogueTrees || (game?.dialogueTrees && game.dialogueTrees[0])) && (() => {
                     const tree = dialogueTrees || game.dialogueTrees[game.dialogueTrees.length - 1];
                     if (!tree) return null;
                     return (
                       <div className="dialogue-tree-view">
-                        <h5>「{tree.title}」 · {tree.nodeCount} 节点 · {tree.endings?.length || 0} 结局</h5>
+                        <h5>「{tree.title}」 · {tree.nodeCount} {tr("节点 ·")} {tree.endings?.length || 0} {tr("结局")}</h5>
                         <div style={{ fontSize: '0.9em', lineHeight: 1.6 }}>
                           <svg width="100%" height="320" style={{ border: '1px solid var(--border,#333)', borderRadius: 8, background: 'var(--bg-alt,#111)' }}>
                             {(() => {
@@ -1096,20 +1031,20 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
               )}
               {tab === 'meta' && <TabMeta game={game} setGame={setGame} runEditorAction={runEditorAction} />}
               {tab === 'systems' && <TabSystems game={game} />}
-              {tab === 'explore' && <TabExplore exploreFilter={exploreFilter} setExploreFilter={setExploreFilter} onPick={(g) => flash(`社区作品: ${g.name}`)} />}
+              {tab === 'explore' && <TabExplore exploreFilter={exploreFilter} setExploreFilter={setExploreFilter} onPick={(g) => flash(tr("社区作品: {name}", { name: g.name }))} />}
               {tab === 'code' && <TabCodeView game={game} codeView={codeView} runEditorAction={runEditorAction} />}
-              {tab === 'debug' && <TabDebug game={game} runResult={runResult} runEditorAction={runEditorAction} />}
+              {tab === 'debug' && <TabDebug report={playtestReport?.gameId === game.id ? playtestReport : null} game={game} runResult={runResult} runEditorAction={runEditorAction} />}
               {tab === 'history' && (
                 <>
                   <div className="tab-section" style={{ marginBottom: 12 }}>
-                    <h4 className="tab-h">↩️ 撤销 / 重做</h4>
+                    <h4 className="tab-h">{tr("↩️ 撤销 / 重做")}</h4>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <button className="btn-primary" disabled={!undoStatus.canUndo} onClick={() => handleUndoRedo('undo')}>↶ 撤销</button>
-                      <button className="btn-ghost" disabled={!undoStatus.canRedo} onClick={() => handleUndoRedo('redo')}>↷ 重做</button>
+                      <button className="btn-primary" disabled={!undoStatus.canUndo} onClick={() => handleUndoRedo('undo')}>{tr("↶ 撤销")}</button>
+                      <button className="btn-ghost" disabled={!undoStatus.canRedo} onClick={() => handleUndoRedo('redo')}>{tr("↷ 重做")}</button>
                       <span style={{ opacity: 0.6, fontSize: '0.85em' }}>
-                        可撤销 {undoStatus.pastCount} 步 · 可重做 {undoStatus.futureCount} 步
+                        {tr("可撤销")} {undoStatus.pastCount} {tr("步 · 可重做")} {undoStatus.futureCount} {tr("步")}
                       </span>
-                      <span style={{ marginLeft: 'auto', fontSize: '0.8em', opacity: 0.5 }}>快捷键: Ctrl+Z / Ctrl+Y</span>
+                      <span style={{ marginLeft: 'auto', fontSize: '0.8em', opacity: 0.5 }}>{tr("快捷键: Ctrl+Z / Ctrl+Y")}</span>
                     </div>
                   </div>
                   <TabHistory game={game} onGamesChange={onGamesChange} flash={flash} />
@@ -1119,38 +1054,46 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
             </div>
           </div>
 
-          <div className="preview-col">
+          <div className="preview-col" hidden={surface!=='play'}>
             <div className="preview-col-head">
-              <h4>🎯 实时预览</h4>
+              <PlaybookMenu gameId={game.id} sessionId={sessionId} flash={flash} onFinished={()=>{loadGame(game.id);onGamesChange?.();}}/>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {supportsTrial(game.genre) && (
+                  <button className="btn-ghost btn-sm" onClick={() => events.emit('studio:trial', { gameId:game.id, payload:{ record:true } })}
+                    title={tr("从原版开始，用自己的操作试出两个新分支")}>{tr("录一局")}</button>
+                )}
+                {supportsTrial(game.genre) && (
+                  <button className="btn-primary btn-sm" onClick={() => events.emit('studio:trial', { gameId: game.id })}
+                    title={tr("用同一段操作比较三种手感，使用已保存的配置")}>{tr("一局三变")}</button>
+                )}
                 <span className="preview-col-hint">
-                  键盘 · WASD / 方向键 / 空格 交互
+                  {tr("键盘 · WASD / 方向键 / 空格 交互")}
                 </span>
                 <button
                   className="btn-ghost btn-sm"
                   onClick={handleDownloadPlayable}
                   disabled={!game}
-                  title="导出可离线运行的单文件 HTML5 游戏"
+                  title={tr("导出可离线运行的单文件 HTML5 游戏")}
                 >
-                  ⬇️ 可玩 HTML
+                  <Icon name="download" size={15}/>{tr("导出 HTML")}
                 </button>
               </div>
             </div>
-            <GamePreview game={game} />
+            <GamePreview key={game.id} game={game} suspended={trialOpen || surface!=='play'} studio={{ library, sessionId, onGamesChange, onSelectGame }} />
             {playableInfo && (
               <div className="playable-info">
                 <span>🎮 {playableInfo.fileName} · {playableInfo.sizeKb} KB</span>
-                <a href={api.playableUrl(game.id)} target="_blank" rel="noreferrer">在新标签页打开</a>
+                <a href={api.playableUrl(game.id)} target="_blank" rel="noreferrer">{tr("在新标签页打开")}</a>
               </div>
             )}
             {runResult && (
               <div className={`run-result ${runResult.status === 'ok' ? 'ok' : (runResult.issues?.length ? 'warn' : '')}`}>
-                <h4>运行报告 · {runResult.durationMs}ms</h4>
+                <h4>{tr("运行报告 ·")} {runResult.durationMs}ms</h4>
                 <ul className="logs">
                   {runResult.logs?.map((l, i) => <li key={i}>{l}</li>)}
                 </ul>
                 {runResult.issues?.length > 0 && (
-                  <p className="issues">告警：{runResult.issues.join('；')}</p>
+                  <p className="issues">{tr("告警：")}{runResult.issues.join('；')}</p>
                 )}
               </div>
             )}
@@ -1164,32 +1107,33 @@ export default function StudioPanel({ gameId, onGamesChange, onSelectGame, sessi
 // ---------- Sub panels ----------
 
 function TabBasic({ game, setGame }) {
+  const tr = useI18n();
   return (
     <div className="tab-fields">
       <div className="field">
-        <label>名称</label>
+        <label>{tr("名称")}</label>
         <input value={game.name} onChange={(e) => setGame({ ...game, name: e.target.value })} />
       </div>
       <div className="field">
-        <label>类型</label>
+        <label>{tr("类型")}</label>
         <select value={game.genre} onChange={(e) => setGame({ ...game, genre: e.target.value })}>
-          {GENRE_OPTIONS.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+          {GENRE_OPTIONS.map((g) => <option key={g.key} value={g.key}>{tr(g.label.slice(g.label.indexOf(' ')+1))}</option>)}
         </select>
       </div>
       <div className="field">
-        <label>描述</label>
+        <label>{tr("描述")}</label>
         <textarea rows={4} value={game.description || ''}
           onChange={(e) => setGame({ ...game, description: e.target.value })} />
       </div>
       <div className="field-info">
-        <h5>元数据</h5>
+        <h5>{tr("元数据")}</h5>
         <ul>
-          <li>运行次数：<b>{game.runCount || 0}</b></li>
-          <li>编辑记录：<b>{(game.editLog || []).length}</b> 条</li>
-          <li>最近运行：<b>{game.lastRun?.status || '未运行'}</b></li>
-          <li>资产数量：<b>{(game.assets || []).length}</b></li>
-          <li>角色数量：<b>{(game.npcs || []).length}</b></li>
-          <li>更新时间：<b>{new Date(game.updatedAt || game.createdAt || Date.now()).toLocaleString()}</b></li>
+          <li>{tr("运行次数：")}<b>{game.runCount || 0}</b></li>
+          <li>{tr("编辑记录：")}<b>{(game.editLog || []).length}</b> {tr("条")}</li>
+          <li>{tr("最近运行：")}<b>{game.lastRun?.status || tr("未运行")}</b></li>
+          <li>{tr("资产数量：")}<b>{(game.assets || []).length}</b></li>
+          <li>{tr("角色数量：")}<b>{(game.npcs || []).length}</b></li>
+          <li>{tr("更新时间：")}<b>{new Date(game.updatedAt || game.createdAt || Date.now()).toLocaleString(tr.locale)}</b></li>
         </ul>
       </div>
     </div>
@@ -1197,6 +1141,7 @@ function TabBasic({ game, setGame }) {
 }
 
 function TabConfig({ game, setGame }) {
+  const tr = useI18n();
   const cfg = game.config || {};
   const onPatch = (path, value) => {
     const clone = structuredClone(cfg);
@@ -1209,7 +1154,7 @@ function TabConfig({ game, setGame }) {
 
   return (
     <div className="tab-fields">
-      <div className="field-info"><h5>游戏配置 JSON（可直接编辑顶层数值）</h5></div>
+      <div className="field-info"><h5>{tr("游戏配置 JSON（可直接编辑顶层数值）")}</h5></div>
       <div className="config-grid">
         {Object.entries(cfg).map(([nodeKey, nodeValue]) => (
           <div key={nodeKey} className="config-card">
@@ -1246,18 +1191,19 @@ function TabConfig({ game, setGame }) {
 }
 
 function TabScripts({ game, setGame }) {
+  const tr = useI18n();
   const sections = game.scriptSections || {};
   const sectionNames = Object.keys(sections);
   return (
     <div className="tab-fields">
       <div className="field">
-        <label>游戏逻辑脚本（DSL）</label>
+        <label>{tr("游戏逻辑脚本（DSL）")}</label>
         <textarea rows={12} className="code-area" value={game.scripts || ''}
           onChange={(e) => setGame({ ...game, scripts: e.target.value })}
-          placeholder="// 编写游戏逻辑 DSL。Agent 也可自动生成：" />
+          placeholder={tr("// 编写游戏逻辑 DSL。Agent 也可自动生成：")} />
       </div>
       <div className="field-info">
-        <h5>DSL 指令速览</h5>
+        <h5>{tr("DSL 指令速览")}</h5>
         <pre className="code-block">
 {`genplay::spawn <entity> { position }
 on <condition>: genplay::<action> <target> = <value>
@@ -1269,7 +1215,7 @@ on input.<key>: genplay::move / jump / fire / turn`}
       {/* Generated code sections produced by the edit_script tool. */}
       {sectionNames.length > 0 && (
         <div className="field" style={{ marginTop: 16 }}>
-          <label>AI 生成脚本片段</label>
+          <label>{tr("AI 生成脚本片段")}</label>
           {sectionNames.map((name) => (
             <div key={name} className="code-block-wrap">
               <div className="code-block-title">{name.toUpperCase()}</div>
@@ -1282,9 +1228,9 @@ on input.<key>: genplay::move / jump / fire / turn`}
       {/* Lint report from lint_scripts tool. */}
       {game.lastLint && (
         <div className="field" style={{ marginTop: 16 }}>
-          <label>脚本检查报告
+          <label>{tr("脚本检查报告")}
             <span className={`lint-summary ${game.lastLint.summary.errors > 0 ? 'has-errors' : 'clean'}`}>
-              {game.lastLint.summary.errors} 错误 · {game.lastLint.summary.warnings} 警告 · {game.lastLint.summary.infos} 提示
+              {game.lastLint.summary.errors} {tr("错误 ·")} {game.lastLint.summary.warnings} {tr("警告 ·")} {game.lastLint.summary.infos} {tr("提示")}
             </span>
           </label>
           <ul className="diag-list">
@@ -1302,6 +1248,7 @@ on input.<key>: genplay::move / jump / fire / turn`}
 }
 
 function TabTweak({ game, setGame, runEditorAction }) {
+  const tr = useI18n();
   const cfg = game.config || {};
   const player = cfg.player || {};
   const enemy = cfg.enemy || {};
@@ -1322,43 +1269,43 @@ function TabTweak({ game, setGame, runEditorAction }) {
   return (
     <div className="tab-fields">
       <div className="tweak-row-head">
-        <h4>🎚️ 参数调优</h4>
+        <h4>{tr("🎚️ 参数调优")}</h4>
         <div className="tweak-presets">
           {DIFFICULTY_OPTIONS.map((d) => (
             <button key={d.key} className="btn-ghost btn-sm"
               onClick={() => runEditorAction('tweak_params', { difficulty: d.key })}>
-              {d.label}预设
+              {tr(d.label)}{tr("预设")}
             </button>
           ))}
         </div>
       </div>
 
       <div className="tweak-group">
-        <h5>👤 玩家</h5>
-        <Slider label="速度" value={player.speed ?? 4} min={1} max={12} step={0.1}
+        <h5>{tr("👤 玩家")}</h5>
+        <Slider label={tr("速度")} value={player.speed ?? 4} min={1} max={12} step={0.1}
           onChange={(v) => setPlayer('speed', v)} />
-        <Slider label="生命值" value={player.hp ?? 3} min={1} max={99} step={1}
+        <Slider label={tr("生命值")} value={player.hp ?? 3} min={1} max={99} step={1}
           onChange={(v) => setPlayer('hp', Math.round(v))} />
-        <Slider label="攻击力" value={player.atk ?? 10} min={1} max={999} step={1}
+        <Slider label={tr("攻击力")} value={player.atk ?? 10} min={1} max={999} step={1}
           onChange={(v) => setPlayer('atk', Math.round(v))} />
         {typeof player.fireRate === 'number' && (
-          <Slider label="射速(帧)" value={player.fireRate} min={4} max={60} step={1}
+          <Slider label={tr("射速(帧)")} value={player.fireRate} min={4} max={60} step={1}
             onChange={(v) => setPlayer('fireRate', Math.round(v))} />
         )}
         {typeof player.jumpForce === 'number' && (
-          <Slider label="跳跃力度" value={player.jumpForce} min={4} max={20} step={0.2}
+          <Slider label={tr("跳跃力度")} value={player.jumpForce} min={4} max={20} step={0.2}
             onChange={(v) => setPlayer('jumpForce', v)} />
         )}
       </div>
 
       <div className="tweak-group">
-        <h5>👾 敌人 / 障碍</h5>
-        <Slider label="速度" value={enemy.speed ?? 1.5} min={0.2} max={8} step={0.1}
+        <h5>{tr("👾 敌人 / 障碍")}</h5>
+        <Slider label={tr("速度")} value={enemy.speed ?? 1.5} min={0.2} max={8} step={0.1}
           onChange={(v) => setEnemy('speed', v)} />
-        <Slider label="血量" value={enemy.hp ?? 1} min={1} max={50} step={1}
+        <Slider label={tr("血量")} value={enemy.hp ?? 1} min={1} max={50} step={1}
           onChange={(v) => setEnemy('hp', Math.round(v))} />
         {typeof enemy.spawnEvery === 'number' && (
-          <Slider label="生成间隔(帧)" value={enemy.spawnEvery} min={10} max={240} step={1}
+          <Slider label={tr("生成间隔(帧)")} value={enemy.spawnEvery} min={10} max={240} step={1}
             onChange={(v) => setEnemy('spawnEvery', Math.round(v))} />
         )}
       </div>
@@ -1366,9 +1313,9 @@ function TabTweak({ game, setGame, runEditorAction }) {
       <div className="tweak-group">
         <button className="btn-primary" onClick={() => runEditorAction('tweak_params', {
           speed: player.speed, hp: player.hp, damage: player.atk,
-        })}>通过 Agent 同步写入</button>
+        })}>{tr("通过 Agent 同步写入")}</button>
         <button className="btn-ghost" style={{ marginLeft: 10 }} onClick={() => runEditorAction('rapid_iterate', { focus: 'balance' })}>
-          ⚡ 快速迭代平衡
+          {tr("⚡ 快速迭代平衡")}
         </button>
       </div>
     </div>
@@ -1376,17 +1323,18 @@ function TabTweak({ game, setGame, runEditorAction }) {
 }
 
 function TabTheme({ game, runEditorAction }) {
+  const tr = useI18n();
   const cur = game.theme;
   return (
     <div className="tab-fields">
-      <h4 className="tab-h">🎨 视觉主题</h4>
+      <h4 className="tab-h">{tr("🎨 视觉主题")}</h4>
       {cur && (
         <div className="theme-preview-card" style={{
           background: `linear-gradient(135deg, ${cur.palette?.bg}, ${cur.palette?.muted})`,
           color: cur.palette?.accent,
         }}>
           <div className="theme-preview-head">
-            <b>当前：{cur.name}</b>
+            <b>{tr("当前：")}{cur.name}</b>
             <span>{cur.mood}</span>
           </div>
           <div className="palette-row">
@@ -1402,15 +1350,15 @@ function TabTheme({ game, runEditorAction }) {
         {THEME_OPTIONS.map((t) => (
           <button key={t.key} className="theme-card"
             onClick={() => runEditorAction('apply_style_theme', { theme: t.key })}>
-            <span className="theme-card-name">{t.label}</span>
-            <span className="theme-card-hint">点击应用</span>
+            <span className="theme-card-name">{tr(t.label)}</span>
+            <span className="theme-card-hint">{tr("点击应用")}</span>
           </button>
         ))}
       </div>
       <div className="tweak-group">
-        <h5>💡 让 Agent 生成定制主题</h5>
+        <h5>{tr("💡 让 Agent 生成定制主题")}</h5>
         <button className="btn-ghost" onClick={() => runEditorAction('search_asset_library', { category: 'theme' })}>
-          📚 从资产库安装主题
+          {tr("📚 从资产库安装主题")}
         </button>
       </div>
     </div>
@@ -1418,16 +1366,17 @@ function TabTheme({ game, runEditorAction }) {
 }
 
 function TabScenario({ game, runEditorAction }) {
+  const tr = useI18n();
   const cur = game.scenario;
   const scenes = Array.isArray(game.scenes) ? game.scenes : [];
   return (
     <div className="tab-fields">
-      <h4 className="tab-h">📖 剧情场景</h4>
+      <h4 className="tab-h">{tr("📖 剧情场景")}</h4>
       <div className="scenario-row">
         {SCENARIO_OPTIONS.map((s) => (
           <button key={s.key} className="scenario-card"
             onClick={() => runEditorAction('apply_scenario', { scenarioType: s.key })}>
-            {s.label}
+            {tr(s.label)}
           </button>
         ))}
       </div>
@@ -1438,15 +1387,15 @@ function TabScenario({ game, runEditorAction }) {
           <ul className="scenario-chapters">
             {cur.chapters?.map((c) => (
               <li key={c.id}>
-                <b>第{c.id}章 {c.name}：</b>
+                <b>{tr("第")}{c.id}{tr("章")} {c.name}：</b>
                 {c.objective}
               </li>
             ))}
           </ul>
           <div className="scenario-dialog">
-            <blockquote>🎬 开场：{cur.dialog?.intro}</blockquote>
-            <blockquote>🏆 胜利：{cur.dialog?.win}</blockquote>
-            <blockquote>💔 失败：{cur.dialog?.lose}</blockquote>
+            <blockquote>{tr("🎬 开场：")}{cur.dialog?.intro}</blockquote>
+            <blockquote>{tr("🏆 胜利：")}{cur.dialog?.win}</blockquote>
+            <blockquote>{tr("💔 失败：")}{cur.dialog?.lose}</blockquote>
           </div>
         </div>
       )}
@@ -1454,16 +1403,16 @@ function TabScenario({ game, runEditorAction }) {
       {/* Generated story narrative (generate_story tool). */}
       {game.story && (
         <div className="meta-section" style={{ marginTop: 24 }}>
-          <h5>📜 剧情大纲《{game.story.title}》</h5>
+          <h5>{tr("📜 剧情大纲《")}{game.story.title}》</h5>
           <div className="scenario-backdrop">
-            <b>世界观：</b>{game.story.setting}<br />
-            <b>主角：</b>{game.story.protagonist} · <b>反派：</b>{game.story.antagonist}
+            <b>{tr("世界观：")}</b>{game.story.setting}<br />
+            <b>{tr("主角：")}</b>{game.story.protagonist} · <b>{tr("反派：")}</b>{game.story.antagonist}
           </div>
           <p className="achievement-desc" style={{ marginTop: 8 }}>{game.story.premise}</p>
           <ul className="scenario-chapters">
             {game.story.chapters?.map((c) => (
               <li key={c.id}>
-                <b>第{c.id}章 {c.name}：</b>{c.objective}
+                <b>{tr("第")}{c.id}{tr("章")} {c.name}：</b>{c.objective}
               </li>
             ))}
           </ul>
@@ -1473,12 +1422,12 @@ function TabScenario({ game, runEditorAction }) {
       {/* Generated progression / difficulty curve (design_progression tool). */}
       {game.progression && (
         <div className="meta-section" style={{ marginTop: 24 }}>
-          <h5>📈 难度曲线与关卡进度 <span className="analytics-genre">{game.progression.curve} · {game.progression.levelCount} 关</span></h5>
+          <h5>{tr("📈 难度曲线与关卡进度")} <span className="analytics-genre">{game.progression.curve} · {game.progression.levelCount} {tr("关")}</span></h5>
           <div className="kpi-row" style={{ marginTop: 10 }}>
             {game.progression.levels?.map((lvl) => (
               <div key={lvl.index} className={`progression-node ${lvl.isBoss ? 'boss' : ''}`} title={lvl.name}>
                 <div className="prog-diff" style={{ width: `${Math.min(100, lvl.difficulty * 25)}%` }} />
-                <span className="prog-label">第{lvl.index}关</span>
+                <span className="prog-label">{tr("第")}{lvl.index}{tr("关")}</span>
                 <span className="prog-meta">{lvl.isBoss ? '👑 Boss' : `${lvl.enemies}敌`}</span>
               </div>
             ))}
@@ -1488,7 +1437,7 @@ function TabScenario({ game, runEditorAction }) {
               <li key={lvl.index}>
                 <b>{lvl.name}</b>：{lvl.theme}
                 {lvl.narrative && <span style={{ color: 'var(--text-dim)' }}> — {lvl.narrative}</span>}
-                <span className="analytics-genre" style={{ marginLeft: 8 }}>难度 {lvl.difficulty} · 奖励 {lvl.reward}</span>
+                <span className="analytics-genre" style={{ marginLeft: 8 }}>{tr("难度")} {lvl.difficulty} {tr("· 奖励")} {lvl.reward}</span>
               </li>
             ))}
           </ul>
@@ -1498,12 +1447,12 @@ function TabScenario({ game, runEditorAction }) {
       {/* Generated tutorial / onboarding (generate_tutorial tool). */}
       {game.tutorial && (
         <div className="meta-section" style={{ marginTop: 24 }}>
-          <h5>📖 新手引导教程 <span className="analytics-genre">{game.tutorial.style} · {game.tutorial.steps.length} 步</span></h5>
+          <h5>{tr("📖 新手引导教程")} <span className="analytics-genre">{game.tutorial.style} · {game.tutorial.steps.length} {tr("步")}</span></h5>
           <ol className="scenario-chapters" style={{ paddingLeft: 20 }}>
             {game.tutorial.steps?.map((step) => (
               <li key={step.id} style={{ marginBottom: 6 }}>
                 <b>{step.text}</b>
-                {step.trigger && <span className="analytics-genre" style={{ marginLeft: 8 }}>触发：{step.trigger}</span>}
+                {step.trigger && <span className="analytics-genre" style={{ marginLeft: 8 }}>{tr("触发：")}{step.trigger}</span>}
               </li>
             ))}
           </ol>
@@ -1512,9 +1461,9 @@ function TabScenario({ game, runEditorAction }) {
 
       {/* Multi-scene / level list managed by the manage_scenes tool. */}
       <div className="meta-section" style={{ marginTop: 24 }}>
-        <h5>🗺️ 关卡 / 场景列表</h5>
+        <h5>{tr("🗺️ 关卡 / 场景列表")}</h5>
         {scenes.length === 0 ? (
-          <p className="edit-empty-sub">暂无多场景，可在左侧 Agent 中说「加一个Boss关卡」来创建。</p>
+          <p className="edit-empty-sub">{tr("暂无多场景，可在左侧 Agent 中说「加一个Boss关卡」来创建。")}</p>
         ) : (
           <div className="achievement-list">
             {scenes.map((s, i) => (
@@ -1522,7 +1471,7 @@ function TabScenario({ game, runEditorAction }) {
                 <span className="achievement-ic">{sceneIcon(s.type)}</span>
                 <div className="achievement-body">
                   <div className="achievement-name">#{i + 1} {s.name}</div>
-                  <div className="achievement-desc">类型: {s.type} · 背景: {s.background}</div>
+                  <div className="achievement-desc">{tr("类型:")} {s.type} {tr("· 背景:")} {s.background}</div>
                 </div>
               </div>
             ))}
@@ -1546,6 +1495,7 @@ function sceneIcon(type) {
 }
 
 function TabCodeView({ game, codeView, runEditorAction }) {
+  const tr = useI18n();
   const sections = codeView.sections || {
     config: game.config, scripts: game.scripts,
     theme: game.theme, scenario: game.scenario,
@@ -1557,7 +1507,7 @@ function TabCodeView({ game, codeView, runEditorAction }) {
         {['all', 'config', 'scripts', 'theme', 'scenario', 'meta', 'assets', 'npcs'].map((s) => (
           <button key={s} className="btn-ghost btn-sm"
             onClick={() => runEditorAction('view_code', { section: s })}>
-            {s === 'all' ? '全部' : s}
+            {s === 'all' ? tr("全部") : s}
           </button>
         ))}
       </div>
@@ -1571,21 +1521,40 @@ function TabCodeView({ game, codeView, runEditorAction }) {
   );
 }
 
-function TabDebug({ game, runResult, runEditorAction }) {
+function TabDebug({ report, game, runResult, runEditorAction }) {
+  const tr = useI18n();
   return (
     <div className="tab-fields">
-      <h4 className="tab-h">🛠️ 调试面板</h4>
+      <h4 className="tab-h">{tr("🛠️ 调试面板")}</h4>
       <div className="debug-actions">
-        <button className="btn-ghost" onClick={() => runEditorAction('debug_game')}>🔍 静态检查</button>
-        <button className="btn-primary" onClick={() => runEditorAction('debug_with_diffs')}>🛠️ 深度修复（自动打补丁）</button>
-        <button className="btn-ghost" onClick={() => runEditorAction('run_game')}>▶ 运行验证</button>
+        <button className="btn-ghost" onClick={() => runEditorAction('play_test')}>{tr("自动试玩")}</button>
+        <button className="btn-ghost" onClick={() => runEditorAction('debug_game')}>{tr("🔍 静态检查")}</button>
+        <button className="btn-primary" onClick={() => runEditorAction('debug_with_diffs')}>{tr("🛠️ 深度修复（自动打补丁）")}</button>
+        <button className="btn-ghost" onClick={() => runEditorAction('run_game')}>{tr("▶ 运行验证")}</button>
         <button className="btn-ghost" onClick={() => runEditorAction('rapid_iterate', { focus: 'quality' })}>
-          ⚡ 质量自检
+          {tr("⚡ 质量自检")}
         </button>
       </div>
+      {report && (
+        <section className="debug-report" aria-live="polite">
+          <h5>{tr("引擎试玩 ·")} {report.status} · {report.frames} {tr("帧 · 得分")} {report.score}</h5>
+          <p>{tr(report.hint)}</p>
+          <p>{tr("固定输入 · 种子")} {report.seed} {tr("· 最长")} {report.duration} {tr("秒 · 仅检查玩法逻辑")}</p>
+          {report.verification?.before && <PlayEvidence check={report.verification} />}
+          {report.voyage?.length > 0 && <details open>
+            <summary>{tr("逐章试演 · 按星点顺序航行，每次最多 30 秒")}</summary>
+            {report.voyage.map((v,i) => <p key={i}>
+              {v.reached ? '✓' : tr("需复测")} {v.title} · {v.seekSignal ? tr("信标") : tr("直航")} · {(v.frames/60).toFixed(1)} {tr("秒 →")} {v.destination || tr("超时")}
+            </p>)}
+          </details>}
+          {report.issues.map((issue, i) => <p className="issues" key={i}>{issue}</p>)}
+          {!report.verification?.before && <button className="btn-ghost btn-sm" onClick={() => runEditorAction('play_test',
+            { seed: report.seed, duration: report.duration })}>{tr("用相同输入复测")}</button>}
+        </section>
+      )}
       {game.debugReport && (
         <div className="debug-report">
-          <h5>最近报告 · {new Date(game.debugReport.at || 0).toLocaleString()}</h5>
+          <h5>{tr("最近报告 ·")} {new Date(game.debugReport.at || 0).toLocaleString(tr.locale)}</h5>
           <ul className="diag-list">
             {(game.debugReport.diagnostics || []).map((d, i) => (
               <li key={i} className={`diag diag-${d.level}`}>
@@ -1593,14 +1562,14 @@ function TabDebug({ game, runResult, runEditorAction }) {
               </li>
             ))}
           </ul>
-          {game.debugReport.autoFixed && <p className="diag-fixed">已自动修复 ✓</p>}
+          {game.debugReport.autoFixed && <p className="diag-fixed">{tr("已自动修复 ✓")}</p>}
         </div>
       )}
       {runResult && (
         <div className={`run-result ${runResult.status}`}>
-          <h5>运行报告 · {runResult.durationMs}ms</h5>
+          <h5>{tr("运行报告 ·")} {runResult.durationMs}ms</h5>
           <ul className="logs">{runResult.logs?.map((l, i) => <li key={i}>{l}</li>)}</ul>
-          {runResult.issues?.length > 0 && <p className="issues">告警：{runResult.issues.join('；')}</p>}
+          {runResult.issues?.length > 0 && <p className="issues">{tr("告警：")}{runResult.issues.join('；')}</p>}
         </div>
       )}
     </div>
@@ -1610,6 +1579,7 @@ function TabDebug({ game, runResult, runEditorAction }) {
 // ---- New panels: Nodes, Assets, Meta, Explore ----
 
 function TabNodes({ game, setGame, runEditorAction }) {
+  const tr = useI18n();
   const graph = game.nodeGraph || { nodes: [], edges: [] };
   const [nodes, setNodes] = useState(graph.nodes || []);
   const [selected, setSelected] = useState(null);
@@ -1647,15 +1617,15 @@ function TabNodes({ game, setGame, runEditorAction }) {
   return (
     <div className="node-editor tab-fields">
       <div className="node-toolbar">
-        <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>🔗 可视化节点脚本</span>
+        <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>{tr("🔗 可视化节点脚本")}</span>
         <div className="node-toolbar-group">
           <button className="btn-ghost btn-sm" onClick={() => runEditorAction('edit_node_graph', { action: 'dsl_to_graph', dsl: game.scripts || '' })}>
-            📥 从 DSL 导入
+            {tr("📥 从 DSL 导入")}
           </button>
           <button className="btn-ghost btn-sm" onClick={() => runEditorAction('edit_node_graph', { action: 'export_dsl' })}>
-            📤 导出为 DSL
+            {tr("📤 导出为 DSL")}
           </button>
-          <button className="btn-primary btn-sm" onClick={saveToGame}>💾 保存节点图</button>
+          <button className="btn-primary btn-sm" onClick={saveToGame}>{tr("💾 保存节点图")}</button>
         </div>
       </div>
       <div className="node-palette">
@@ -1673,7 +1643,7 @@ function TabNodes({ game, setGame, runEditorAction }) {
         <div className="node-graph" style={{ height: `${Math.max(280, Math.ceil(nodes.length / 4) * 130 + 120)}px` }}>
           {nodes.length === 0 && (
             <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: 'var(--text-faint)', fontSize: '0.85rem' }}>
-              从上方调色板拖拽（或点击）添加节点，连接事件 → 条件 → 动作构建游戏逻辑
+              {tr("从上方调色板拖拽（或点击）添加节点，连接事件 → 条件 → 动作构建游戏逻辑")}
             </div>
           )}
           {nodes.map((n) => (
@@ -1686,12 +1656,12 @@ function TabNodes({ game, setGame, runEditorAction }) {
                 <span className="nh-type">{n.category}</span>
               </div>
               <div className="node-body">
-                <div className="nv-row"><span>触发</span><b>{n.desc}</b></div>
+                <div className="nv-row"><span>{tr("触发")}</span><b>{n.desc}</b></div>
               </div>
               <div className="node-foot">
-                {n.category !== 'event' && <span className="node-port in" title="输入" />}
+                {n.category !== 'event' && <span className="node-port in" title={tr("输入")} />}
                 <span>&nbsp;</span>
-                {n.category !== 'action' && <span className="node-port out" title="输出" />}
+                {n.category !== 'action' && <span className="node-port out" title={tr("输出")} />}
                 <button className="node-del" onClick={(e) => { e.stopPropagation(); removeNode(n.id); }}>✕</button>
               </div>
             </div>
@@ -1703,6 +1673,7 @@ function TabNodes({ game, setGame, runEditorAction }) {
 }
 
 function TabAssets({ game, setGame, runEditorAction }) {
+  const tr = useI18n();
   const [assetType, setAssetType] = useState('sprite');
   const [assetName, setAssetName] = useState('');
   const [assetDesc, setAssetDesc] = useState('');
@@ -1727,36 +1698,36 @@ function TabAssets({ game, setGame, runEditorAction }) {
 
   return (
     <div className="asset-panel tab-fields">
-      <h4 className="tab-h">🎨 资产与角色</h4>
+      <h4 className="tab-h">{tr("🎨 资产与角色")}</h4>
 
       <div className="asset-form">
         <div className="field">
-          <label>类型</label>
+          <label>{tr("类型")}</label>
           <select value={assetType} onChange={(e) => setAssetType(e.target.value)}>
-            {ASSET_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+            {ASSET_TYPES.map((t) => <option key={t.key} value={t.key}>{tr(t.label)}</option>)}
           </select>
         </div>
         <div className="field">
-          <label>名称</label>
-          <input value={assetName} onChange={(e) => setAssetName(e.target.value)} placeholder="如：激光炮、胜利曲、金币音效" />
+          <label>{tr("名称")}</label>
+          <input value={assetName} onChange={(e) => setAssetName(e.target.value)} placeholder={tr("如：激光炮、胜利曲、金币音效")} />
         </div>
         <div className="field field-full">
-          <label>描述 / 参考</label>
-          <input value={assetDesc} onChange={(e) => setAssetDesc(e.target.value)} placeholder="详细描述外观、风格、用途…" />
+          <label>{tr("创作描述")}</label>
+          <input value={assetDesc} onChange={(e) => setAssetDesc(e.target.value)} placeholder={tr("详细描述外观、风格、用途…")} />
         </div>
         <div className="field field-full" style={{ flexDirection: 'row', gap: 8 }}>
-          <button className="btn-primary" onClick={genAsset}>➕ 生成资产</button>
-          <button className="btn-ghost" onClick={browseAssets}>📚 资产库搜索</button>
-          <button className="btn-ghost" onClick={genNpc}>🎭 设计 2 个 NPC</button>
+          <button className="btn-primary" onClick={genAsset}>{tr("➕ 生成资产")}</button>
+          <button className="btn-ghost" onClick={browseAssets}>{tr("📚 资产库搜索")}</button>
+          <button className="btn-ghost" onClick={genNpc}>{tr("🎭 设计 2 个 NPC")}</button>
         </div>
       </div>
 
       <div>
-        <h5 style={{ fontSize: '0.9rem', marginBottom: 10 }}>🧩 游戏资产 ({assets.length})</h5>
+        <h5 style={{ fontSize: '0.9rem', marginBottom: 10 }}>{tr("🧩 游戏资产 (")}{assets.length})</h5>
         <div className="asset-list">
           {assets.length === 0 && (
             <div style={{ gridColumn: '1 / -1', color: 'var(--text-faint)', fontSize: '0.82rem', padding: 18, textAlign: 'center', background: 'var(--surface)', borderRadius: 12, border: '1px dashed var(--border)' }}>
-              暂无资产。使用上方表单或让 Agent 在对话中生成资产 →
+              {tr("暂无资产。使用上方表单或让 Agent 在对话中生成资产 →")}
             </div>
           )}
           {assets.map((a, i) => (
@@ -1780,11 +1751,11 @@ function TabAssets({ game, setGame, runEditorAction }) {
       </div>
 
       <div>
-        <h5 style={{ fontSize: '0.9rem', marginBottom: 10 }}>🎭 角色 NPC ({npcs.length})</h5>
+        <h5 style={{ fontSize: '0.9rem', marginBottom: 10 }}>{tr("🎭 角色 NPC (")}{npcs.length})</h5>
         <div className="npc-list">
           {npcs.length === 0 && (
             <div style={{ gridColumn: '1 / -1', color: 'var(--text-faint)', fontSize: '0.82rem', padding: 18, textAlign: 'center', background: 'var(--surface)', borderRadius: 12, border: '1px dashed var(--border)' }}>
-              暂无角色。点击「设计 2 个 NPC」或在对话中描述角色特征 →
+              {tr("暂无角色。点击「设计 2 个 NPC」或在对话中描述角色特征 →")}
             </div>
           )}
           {npcs.map((n, i) => (
@@ -1793,7 +1764,7 @@ function TabAssets({ game, setGame, runEditorAction }) {
                 <span className="npc-avatar">{n.avatar || '🧝'}</span>
                 <div>
                   <h5>{n.name}</h5>
-                  <span className="npc-role">{n.role || '角色'}</span>
+                  <span className="npc-role">{n.role || tr("角色")}</span>
                 </div>
               </div>
               <div className="npc-personality">
@@ -1815,21 +1786,21 @@ function TabAssets({ game, setGame, runEditorAction }) {
         const sfxBank = audio.sfx || [];
         return (
           <div>
-            <h5 style={{ fontSize: '0.9rem', marginBottom: 10 }}>🎵 音频 ({playlist.length + sfxBank.length})</h5>
+            <h5 style={{ fontSize: '0.9rem', marginBottom: 10 }}>{tr("🎵 音频 (")}{playlist.length + sfxBank.length})</h5>
             {playlist.length === 0 && sfxBank.length === 0 && (
               <div style={{ color: 'var(--text-faint)', fontSize: '0.82rem', padding: 18, textAlign: 'center', background: 'var(--surface)', borderRadius: 12, border: '1px dashed var(--border)' }}>
-                暂无音频。可在对话中说「加一个战斗背景音乐」或「添加射击音效」→
+                {tr("暂无音频。可在对话中说「加一个战斗背景音乐」或「添加射击音效」→")}
               </div>
             )}
             {playlist.length > 0 && (
               <div style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-faint)', marginBottom: 6 }}>背景音乐</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-faint)', marginBottom: 6 }}>{tr("背景音乐")}</div>
                 <div className="asset-list">
                   {playlist.map((m, i) => (
                     <div key={m.id || i} className="asset-card">
                       <span className="asset-type-tag at-music">🎵 {m.mood || 'music'}</span>
                       <h5>{m.name}</h5>
-                      <p>音量 {Math.round((m.volume ?? 0.8) * 100)}% · {m.loop ? '循环' : '单次'}</p>
+                      <p>{tr("音量")} {Math.round((m.volume ?? 0.8) * 100)}% · {m.loop ? tr("循环") : tr("单次")}</p>
                     </div>
                   ))}
                 </div>
@@ -1837,13 +1808,13 @@ function TabAssets({ game, setGame, runEditorAction }) {
             )}
             {sfxBank.length > 0 && (
               <div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-faint)', marginBottom: 6 }}>音效</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-faint)', marginBottom: 6 }}>{tr("音效")}</div>
                 <div className="asset-list">
                   {sfxBank.map((s, i) => (
                     <div key={s.id || i} className="asset-card">
                       <span className="asset-type-tag at-sound">🔊 {s.trigger || 'sfx'}</span>
                       <h5>{s.name}</h5>
-                      <p>音量 {Math.round((s.volume ?? 0.8) * 100)}%</p>
+                      <p>{tr("音量")} {Math.round((s.volume ?? 0.8) * 100)}%</p>
                     </div>
                   ))}
                 </div>
@@ -1861,6 +1832,7 @@ function TabAssets({ game, setGame, runEditorAction }) {
 // via the left conversation (configure_physics / configure_controls /
 // manage_environment / manage_vfx / manage_quests / manage_economy).
 function TabSystems({ game }) {
+  const tr = useI18n();
   const config = game?.config || {};
   const physics = config.physics || {};
   const controls = config.controls || {};
@@ -1886,58 +1858,58 @@ function TabSystems({ game }) {
 
   return (
     <div className="tab-fields">
-      <h4 className="tab-h">⚡ 游戏系统</h4>
+      <h4 className="tab-h">{tr("⚡ 游戏系统")}</h4>
 
       <div className="meta-section">
-        <h5>🏀 物理手感</h5>
+        <h5>{tr("🏀 物理手感")}</h5>
         {Object.keys(physics).length === 0 ? (
-          <p className="field-hint">默认物理参数。对 Agent 说“把重力调成 0.8，跳跃力 13，支持二段跳”即可调整。</p>
+          <p className="field-hint">{tr("默认物理参数。对 Agent 说“把重力调成 0.8，跳跃力 13，支持二段跳”即可调整。")}</p>
         ) : (
           <div className="chip-row">
             {PHYS_ROWS.filter(([k]) => physics[k] !== undefined).map(([k, label]) => (
-              <span key={k} className="chip">{label} <b>{physics[k]}</b></span>
+              <span key={k} className="chip">{tr(label)} <b>{physics[k]}</b></span>
             ))}
           </div>
         )}
       </div>
 
       <div className="meta-section">
-        <h5>🎮 操控方案</h5>
+        <h5>{tr("🎮 操控方案")}</h5>
         <div className="chip-row">
-          <span className="chip">触屏 {controls.touchPad ? '✅' : '➖'}</span>
-          <span className="chip">手柄 {controls.gamepad ? '✅' : '➖'}</span>
-          {controls.sensitivity !== undefined && <span className="chip">灵敏度 <b>{controls.sensitivity}</b></span>}
+          <span className="chip">{tr("触屏")} {controls.touchPad ? '✅' : '➖'}</span>
+          <span className="chip">{tr("手柄")} {controls.gamepad ? '✅' : '➖'}</span>
+          {controls.sensitivity !== undefined && <span className="chip">{tr("灵敏度")} <b>{controls.sensitivity}</b></span>}
         </div>
         {Object.keys(controls.remap || {}).length > 0 && (
           <div className="chip-row">
             {Object.entries(controls.remap).map(([action, key]) => (
-              <span key={action} className="chip">{action} → <b>{key === ' ' ? '空格' : key}</b></span>
+              <span key={action} className="chip">{action} → <b>{key === ' ' ? tr("空格") : key}</b></span>
             ))}
           </div>
         )}
         {!controls.touchPad && !controls.gamepad && !Object.keys(controls.remap || {}).length && controls.sensitivity === undefined && (
-          <p className="field-hint">默认键位（方向键 / WASD / 空格）。对 Agent 说“把跳跃键改成 J，开启触屏按键”即可自定义。</p>
+          <p className="field-hint">{tr("默认键位（方向键 / WASD / 空格）。对 Agent 说“把跳跃键改成 J，开启触屏按键”即可自定义。")}</p>
         )}
       </div>
 
       <div className="meta-section">
-        <h5>🌦️ 环境氛围</h5>
+        <h5>{tr("🌦️ 环境氛围")}</h5>
         {!env ? (
-          <p className="field-hint">默认白昼无天气。对 Agent 说“切换到夜晚，下雪天气，加暗角”即可营造氛围。</p>
+          <p className="field-hint">{tr("默认白昼无天气。对 Agent 说“切换到夜晚，下雪天气，加暗角”即可营造氛围。")}</p>
         ) : (
           <div className="chip-row">
             <span className="chip">{CYCLE_LABELS[env.cycle] || env.cycle}</span>
             {env.weather && env.weather !== 'none' && <span className="chip">{FX_ICONS[env.weather]} {env.weather}</span>}
-            {env.grading && <span className="chip">调色 {env.grading}</span>}
-            {env.vignette > 0 && <span className="chip">暗角 {Math.round(env.vignette * 100)}%</span>}
+            {env.grading && <span className="chip">{tr("调色")} {env.grading}</span>}
+            {env.vignette > 0 && <span className="chip">{tr("暗角")} {Math.round(env.vignette * 100)}%</span>}
           </div>
         )}
       </div>
 
       <div className="meta-section">
-        <h5>✨ 粒子特效</h5>
+        <h5>{tr("✨ 粒子特效")}</h5>
         {vfx.length === 0 ? (
-          <p className="field-hint">暂无特效。对 Agent 说“加一个樱花花瓣粒子特效”即可添加。</p>
+          <p className="field-hint">{tr("暂无特效。对 Agent 说“加一个樱花花瓣粒子特效”即可添加。")}</p>
         ) : (
           <div className="chip-row">
             {vfx.map((e) => (
@@ -1950,20 +1922,20 @@ function TabSystems({ game }) {
       </div>
 
       <div className="meta-section">
-        <h5>🎵 音频与沉浸</h5>
+        <h5>{tr("🎵 音频与沉浸")}</h5>
         <div className="chip-row">
-          <span className="chip">作曲 <b>{composedCount}</b></span>
-          <span className="chip">播放列表 <b>{playlistCount}</b></span>
-          <span className="chip">音效 <b>{sfxCount}</b></span>
+          <span className="chip">{tr("作曲")} <b>{composedCount}</b></span>
+          <span className="chip">{tr("播放列表")} <b>{playlistCount}</b></span>
+          <span className="chip">{tr("音效")} <b>{sfxCount}</b></span>
           {presentation.volume !== undefined && (
-            <span className="chip">主音量 <b>{Math.round(presentation.volume * 100)}%</b></span>
+            <span className="chip">{tr("主音量")} <b>{Math.round(presentation.volume * 100)}%</b></span>
           )}
-          {presentation.muted && <span className="chip chip-off">🔇 静音</span>}
+          {presentation.muted && <span className="chip chip-off">{tr("🔇 静音")}</span>}
           {(presentation.reducedMotion || presentation.colorblind) && (
             <span className="chip">
-              {presentation.reducedMotion ? '减弱动态' : ''}
+              {presentation.reducedMotion ? tr("减弱动态") : ''}
               {presentation.reducedMotion && presentation.colorblind ? ' · ' : ''}
-              {presentation.colorblind ? '色盲友好' : ''}
+              {presentation.colorblind ? tr("色盲友好") : ''}
             </span>
           )}
           {presentation.hudScale !== undefined && <span className="chip">HUD <b>{presentation.hudScale}</b></span>}
@@ -1971,24 +1943,24 @@ function TabSystems({ game }) {
         {(presentation.showBestScore !== undefined || presentation.achievementToasts !== undefined) && (
           <div className="chip-row">
             {presentation.showBestScore !== undefined && (
-              <span className="chip">最佳分数 {presentation.showBestScore ? '✅' : '➖'}</span>
+              <span className="chip">{tr("最佳分数")} {presentation.showBestScore ? '✅' : '➖'}</span>
             )}
             {presentation.achievementToasts !== undefined && (
-              <span className="chip">成就弹窗 {presentation.achievementToasts ? '✅' : '➖'}</span>
+              <span className="chip">{tr("成就弹窗")} {presentation.achievementToasts ? '✅' : '➖'}</span>
             )}
           </div>
         )}
         {composedCount === 0 && playlistCount === 0 && sfxCount === 0 ? (
-          <p className="field-hint">暂无音频。对 Agent 说“为游戏生成原创配乐”或“加一个跳跃音效”即可创建；说“静音”“音量调到 40%”可实时控制播放。</p>
+          <p className="field-hint">{tr("暂无音频。对 Agent 说“为游戏生成原创配乐”或“加一个跳跃音效”即可创建；说“静音”“音量调到 40%”可实时控制播放。")}</p>
         ) : (
-          <p className="field-hint">对 Agent 说“静音”“取消静音”“音量调到 40%”“播放主菜单音乐”即可实时控制预览播放。</p>
+          <p className="field-hint">{tr("对 Agent 说“静音”“取消静音”“音量调到 40%”“播放主菜单音乐”即可实时控制预览播放。")}</p>
         )}
       </div>
 
       <div className="meta-section">
-        <h5>🏆 成就解锁</h5>
+        <h5>{tr("🏆 成就解锁")}</h5>
         {achievements.length === 0 ? (
-          <p className="field-hint">暂无成就。对 Agent 说“添加一个成就：单局得分超过 1000”即可配置解锁条件。</p>
+          <p className="field-hint">{tr("暂无成就。对 Agent 说“添加一个成就：单局得分超过 1000”即可配置解锁条件。")}</p>
         ) : (
           <div className="chip-row">
             {achievements.map((a) => (
@@ -1998,13 +1970,13 @@ function TabSystems({ game }) {
             ))}
           </div>
         )}
-        <p className="field-hint">最佳分数与解锁进度保存在本地，重开浏览器后仍会保留。</p>
+        <p className="field-hint">{tr("最佳分数与解锁进度保存在本地，重开浏览器后仍会保留。")}</p>
       </div>
 
       <div className="meta-section">
-        <h5>📜 任务系统</h5>
+        <h5>{tr("📜 任务系统")}</h5>
         {quests.length === 0 ? (
-          <p className="field-hint">暂无任务。对 Agent 说“加一个主线任务叫收集五颗水晶”即可创建。</p>
+          <p className="field-hint">{tr("暂无任务。对 Agent 说“加一个主线任务叫收集五颗水晶”即可创建。")}</p>
         ) : (
           quests.map((q) => (
             <div key={q.id} className="quest-card">
@@ -2029,15 +2001,15 @@ function TabSystems({ game }) {
       </div>
 
       <div className="meta-section">
-        <h5>💰 经济系统</h5>
+        <h5>{tr("💰 经济系统")}</h5>
         {currencies.length === 0 && shop.length === 0 ? (
-          <p className="field-hint">暂无经济配置。对 Agent 说“加一种货币叫水晶，上架商品回血药水售价 50”即可搭建。</p>
+          <p className="field-hint">{tr("暂无经济配置。对 Agent 说“加一种货币叫水晶，上架商品回血药水售价 50”即可搭建。")}</p>
         ) : (
           <>
             {currencies.length > 0 && (
               <div className="chip-row">
                 {currencies.map((c) => (
-                  <span key={c.id} className="chip">{c.icon} {c.name} · 初始 <b>{c.initial}</b></span>
+                  <span key={c.id} className="chip">{c.icon} {c.name} {tr("· 初始")} <b>{c.initial}</b></span>
                 ))}
               </div>
             )}
@@ -2056,6 +2028,7 @@ function TabSystems({ game }) {
 }
 
 function TabMeta({ game, setGame, runEditorAction }) {
+  const tr = useI18n();
   const meta = game.meta || {};
   const setMeta = (patch) => {
     const next = { ...meta, ...patch };
@@ -2075,14 +2048,14 @@ function TabMeta({ game, setGame, runEditorAction }) {
 
   return (
     <div className="tab-fields">
-      <h4 className="tab-h">🛸 游戏元设置</h4>
+      <h4 className="tab-h">{tr("🛸 游戏元设置")}</h4>
 
       <div className="meta-section">
-        <h5>🌐 多人与协作</h5>
+        <h5>{tr("🌐 多人与协作")}</h5>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">启用多人对战</span>
-            <span className="toggle-hint">最多支持 4 人联机（P2P / 房间）</span>
+            <span className="toggle-label">{tr("启用多人对战")}</span>
+            <span className="toggle-hint">{tr("最多支持 4 人联机（P2P / 房间）")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.multiplayer?.enabled}
@@ -2092,8 +2065,8 @@ function TabMeta({ game, setGame, runEditorAction }) {
         </div>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">排行榜</span>
-            <span className="toggle-hint">社区全球分数榜单</span>
+            <span className="toggle-label">{tr("排行榜")}</span>
+            <span className="toggle-hint">{tr("社区全球分数榜单")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.leaderboard}
@@ -2103,8 +2076,8 @@ function TabMeta({ game, setGame, runEditorAction }) {
         </div>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">观战模式</span>
-            <span className="toggle-hint">允许其他玩家观看当前对局</span>
+            <span className="toggle-label">{tr("观战模式")}</span>
+            <span className="toggle-hint">{tr("允许其他玩家观看当前对局")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.spectator}
@@ -2115,11 +2088,11 @@ function TabMeta({ game, setGame, runEditorAction }) {
       </div>
 
       <div className="meta-section">
-        <h5>💰 商业化配置</h5>
+        <h5>{tr("💰 商业化配置")}</h5>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">内置奖励广告</span>
-            <span className="toggle-hint">复活、加倍奖励等场景激励</span>
+            <span className="toggle-label">{tr("内置奖励广告")}</span>
+            <span className="toggle-hint">{tr("复活、加倍奖励等场景激励")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.monetization?.ads}
@@ -2129,8 +2102,8 @@ function TabMeta({ game, setGame, runEditorAction }) {
         </div>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">内购皮肤/道具</span>
-            <span className="toggle-hint">商店售卖装饰物与体验道具</span>
+            <span className="toggle-label">{tr("内购皮肤/道具")}</span>
+            <span className="toggle-hint">{tr("商店售卖装饰物与体验道具")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.monetization?.iap}
@@ -2140,8 +2113,8 @@ function TabMeta({ game, setGame, runEditorAction }) {
         </div>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">云存档同步</span>
-            <span className="toggle-hint">跨设备进度保存</span>
+            <span className="toggle-label">{tr("云存档同步")}</span>
+            <span className="toggle-hint">{tr("跨设备进度保存")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.cloudSave !== false}
@@ -2152,11 +2125,11 @@ function TabMeta({ game, setGame, runEditorAction }) {
       </div>
 
       <div className="meta-section">
-        <h5>♿ 无障碍与品质</h5>
+        <h5>{tr("♿ 无障碍与品质")}</h5>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">色盲模式配色</span>
-            <span className="toggle-hint">自动替换对比度颜色</span>
+            <span className="toggle-label">{tr("色盲模式配色")}</span>
+            <span className="toggle-hint">{tr("自动替换对比度颜色")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.accessibility?.colorBlind}
@@ -2166,8 +2139,8 @@ function TabMeta({ game, setGame, runEditorAction }) {
         </div>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">字幕与对话气泡</span>
-            <span className="toggle-hint">对白完全可阅读</span>
+            <span className="toggle-label">{tr("字幕与对话气泡")}</span>
+            <span className="toggle-hint">{tr("对白完全可阅读")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.accessibility?.subtitles !== false}
@@ -2177,8 +2150,8 @@ function TabMeta({ game, setGame, runEditorAction }) {
         </div>
         <div className="toggle-row">
           <div className="toggle-info">
-            <span className="toggle-label">难度自适应</span>
-            <span className="toggle-hint">根据玩家水平动态调整数值</span>
+            <span className="toggle-label">{tr("难度自适应")}</span>
+            <span className="toggle-hint">{tr("根据玩家水平动态调整数值")}</span>
           </div>
           <label className="switch">
             <input type="checkbox" checked={!!meta.dynamicDifficulty}
@@ -2189,7 +2162,7 @@ function TabMeta({ game, setGame, runEditorAction }) {
       </div>
 
       <div className="meta-section">
-        <h5>🏆 成就系统</h5>
+        <h5>{tr("🏆 成就系统")}</h5>
         <div className="achievement-list">
           {achievements.map((a) => (
             <div key={a.id} className="achievement-item">
@@ -2197,9 +2170,9 @@ function TabMeta({ game, setGame, runEditorAction }) {
               <div className="achievement-body">
                 <div className="achievement-name">{a.name}</div>
                 <div className="achievement-desc">{a.desc}</div>
-                {a.condition && <div className="achievement-cond">条件: {a.condition}</div>}
+                {a.condition && <div className="achievement-cond">{tr("条件:")} {a.condition}</div>}
               </div>
-              <span className="achievement-unlock">{a.unlocked ? '已解锁' : '未解锁'}</span>
+              <span className="achievement-unlock">{a.unlocked ? tr("已解锁") : tr("未解锁")}</span>
             </div>
           ))}
         </div>
@@ -2207,14 +2180,14 @@ function TabMeta({ game, setGame, runEditorAction }) {
 
       {leaderboards.length > 0 && (
         <div className="meta-section">
-          <h5>📊 排行榜</h5>
+          <h5>{tr("📊 排行榜")}</h5>
           <div className="achievement-list">
             {leaderboards.map((b) => (
               <div key={b.id} className="achievement-item">
                 <span className="achievement-ic">🏅</span>
                 <div className="achievement-body">
                   <div className="achievement-name">{b.label}</div>
-                  <div className="achievement-desc">计分: {b.scoring} · {b.order === 'asc' ? '越低越好' : '越高越好'}</div>
+                  <div className="achievement-desc">{tr("计分:")} {b.scoring} · {b.order === 'asc' ? tr("越低越好") : tr("越高越好")}</div>
                 </div>
               </div>
             ))}
@@ -2224,7 +2197,7 @@ function TabMeta({ game, setGame, runEditorAction }) {
 
       <div className="tweak-group" style={{ marginTop: 0 }}>
         <button className="btn-primary" onClick={() => runEditorAction('configure_game_meta', meta)}>
-          💾 通过 Agent 同步至后端
+          {tr("💾 通过 Agent 同步至后端")}
         </button>
       </div>
     </div>
@@ -2232,19 +2205,20 @@ function TabMeta({ game, setGame, runEditorAction }) {
 }
 
 function TabExplore({ exploreFilter, setExploreFilter, onPick }) {
+  const tr = useI18n();
   const tags = [
     { key: 'all', label: '全部' },
     ...GENRE_OPTIONS.map((g) => ({ key: g.key, label: g.label })),
   ];
   return (
     <div className="tab-fields">
-      <h4 className="tab-h">🌐 社区探索</h4>
+      <h4 className="tab-h">{tr("🌐 社区探索")}</h4>
       <div className="explore-tabs">
         {tags.map((t) => (
           <button key={t.key} className={`btn-ghost btn-sm ${exploreFilter === t.key ? 'active' : ''}`}
             onClick={() => setExploreFilter(t.key)}
-            style={exploreFilter === t.key ? { background: 'var(--grad-cool)', color: '#fff', borderColor: 'transparent' } : {}}>
-            {t.label}
+            style={exploreFilter === t.key ? { background: 'var(--grad-light)', color: 'var(--on-brand)', borderColor: 'transparent' } : {}}>
+            {tr(t.label)}
           </button>
         ))}
       </div>
@@ -2260,10 +2234,11 @@ function TabExplore({ exploreFilter, setExploreFilter, onPick }) {
 // ---------- Helper components ----------
 
 function Slider({ label, value, min, max, step, onChange }) {
+  const tr = useI18n();
   const v = Number(value ?? 0);
   return (
     <div className="slider-row">
-      <label>{label}</label>
+      <label>{tr(label)}</label>
       <input type="range" min={min} max={max} step={step} value={v}
         onChange={(e) => onChange(Number(e.target.value))} />
       <input type="number" className="slider-input" min={min} max={max} step={step} value={v}
@@ -2274,6 +2249,7 @@ function Slider({ label, value, min, max, step, onChange }) {
 
 // ---------- Version History ----------
 function TabHistory({ game, onGamesChange, flash }) {
+  const tr = useI18n();
   const [timeline, setTimeline] = useState([]);
   const [loading, setLoading] = useState(false);
   const [diff, setDiff] = useState(null);
@@ -2284,7 +2260,7 @@ function TabHistory({ game, onGamesChange, flash }) {
     try {
       const data = await api.listVersions(game.id);
       setTimeline(data.result?.timeline || []);
-    } catch (e) { console.error(e); }
+    } catch (e) { console.error('操作未完成'); }
     setLoading(false);
   };
 
@@ -2292,19 +2268,19 @@ function TabHistory({ game, onGamesChange, flash }) {
 
   const snap = async () => {
     if (!game?.id) return;
-    const label = `快照 ${new Date().toLocaleString('zh-CN', { hour12: false })}`;
+    const label = `快照 ${new Date().toLocaleString(tr.locale, { hour12: false })}`;
     try {
       await api.createSnapshot(game.id, label);
-      flash('已创建版本快照');
+      flash(tr("已创建版本快照"));
       refresh();
     } catch (e) { alert(e.message); }
   };
 
   const restore = async (snapId) => {
-    if (!confirm('确认回滚到该版本？当前状态会自动保存为新快照。')) return;
+    if (!confirm(tr("确认回滚到该版本？当前状态会自动保存为新快照。"))) return;
     try {
       await api.restoreSnapshot(game.id, snapId);
-      flash('已回滚到该版本');
+      flash(tr("已回滚到该版本"));
       onGamesChange?.();
       refresh();
     } catch (e) { alert(e.message); }
@@ -2314,28 +2290,28 @@ function TabHistory({ game, onGamesChange, flash }) {
     try {
       const data = await api.diffSnapshot(game.id, snapId);
       setDiff(data.result?.diff || {});
-    } catch (e) { console.error(e); }
+    } catch (e) { console.error('操作未完成'); }
   };
 
   return (
     <div className="tab-history">
       <div className="history-toolbar">
-        <button className="btn-primary" onClick={snap}>📷 创建快照</button>
-        <span className="history-count">共 {timeline.length} 个版本</span>
+        <button className="btn-primary" onClick={snap}>{tr("📷 创建快照")}</button>
+        <span className="history-count">{tr("共")} {timeline.length} {tr("个版本")}</span>
       </div>
 
-      {loading && <div className="loading">加载中…</div>}
+      {loading && <div className="loading">{tr("加载中…")}</div>}
 
       <div className="version-timeline">
         {timeline.length === 0 && !loading && (
-          <div className="empty-state">还没有快照。点击「创建快照」保存当前游戏状态。</div>
+          <div className="empty-state">{tr("还没有快照。点击「创建快照」保存当前游戏状态。")}</div>
         )}
         {timeline.map((v, i) => (
           <div key={v.id} className="version-item">
             <div className="version-marker">{timeline.length - i}</div>
             <div className="version-body">
               <div className="version-label">{v.label}</div>
-              <div className="version-time">{new Date(v.capturedAt).toLocaleString('zh-CN', { hour12: false })}</div>
+              <div className="version-time">{new Date(v.capturedAt).toLocaleString(tr.locale, { hour12: false })}</div>
               {v.digest?.changes && Object.keys(v.digest.changes).length > 0 && (
                 <div className="version-changes">
                   {Object.keys(v.digest.changes).map((f) => (
@@ -2345,8 +2321,8 @@ function TabHistory({ game, onGamesChange, flash }) {
               )}
             </div>
             <div className="version-actions">
-              <button className="btn-ghost btn-sm" onClick={() => showDiff(v.id)}>对比</button>
-              <button className="btn-ghost btn-sm" onClick={() => restore(v.id)}>回滚</button>
+              <button className="btn-ghost btn-sm" onClick={() => showDiff(v.id)}>{tr("对比")}</button>
+              <button className="btn-ghost btn-sm" onClick={() => restore(v.id)}>{tr("回滚")}</button>
             </div>
           </div>
         ))}
@@ -2354,12 +2330,12 @@ function TabHistory({ game, onGamesChange, flash }) {
 
       {diff && (
         <div className="diff-panel">
-          <h5>字段差异对比</h5>
+          <h5>{tr("字段差异对比")}</h5>
           {Object.keys(diff).length === 0 ? (
-            <p className="muted">无差异</p>
+            <p className="muted">{tr("无差异")}</p>
           ) : (
             <table className="diff-table">
-              <thead><tr><th>字段</th><th>变化</th><th>快照大小</th><th>当前大小</th></tr></thead>
+              <thead><tr><th>{tr("字段")}</th><th>{tr("变化")}</th><th>{tr("快照大小")}</th><th>{tr("当前大小")}</th></tr></thead>
               <tbody>
                 {Object.entries(diff).map(([field, info]) => (
                   <tr key={field}>
@@ -2380,6 +2356,7 @@ function TabHistory({ game, onGamesChange, flash }) {
 
 // ---------- Analytics (SVG charts) ----------
 function TabAnalytics({ game, flash }) {
+  const tr = useI18n();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -2388,7 +2365,7 @@ function TabAnalytics({ game, flash }) {
     try {
       const data = await api.getAnalytics(game.id);
       setReport(data.report || null);
-    } catch (e) { console.error(e); }
+    } catch (e) { console.error('操作未完成'); }
   };
 
   useEffect(() => { if (game?.id) loadLatest(); }, [game?.id]);
@@ -2399,18 +2376,18 @@ function TabAnalytics({ game, flash }) {
     try {
       const data = await api.simulateAnalytics(game.id);
       setReport(data.result?.report || null);
-      flash(data.result?.summary || '分析完成');
+      flash(data.result?.summary || tr("分析完成"));
     } catch (e) { alert(e.message); }
     setLoading(false);
   };
 
-  if (!game) return <div className="empty-state">先选择一个游戏</div>;
+  if (!game) return <div className="empty-state">{tr("先选择一个游戏")}</div>;
 
   return (
     <div className="tab-analytics">
       <div className="analytics-toolbar">
         <button className="btn-primary" onClick={simulate} disabled={loading}>
-          {loading ? '分析中…' : '📊 模拟玩家行为'}
+          {loading ? tr("分析中…") : tr("📊 模拟玩家行为")}
         </button>
         {report && (
           <span className="analytics-genre">{report.genre} · seed {report.seed}</span>
@@ -2420,12 +2397,12 @@ function TabAnalytics({ game, flash }) {
       {/* Performance profile from profile_game tool. */}
       {game.lastProfile && (
         <div className="chart-card" style={{ marginBottom: 16 }}>
-          <h5>⚡ 性能评估 <span className="analytics-genre">{game.lastProfile.grade} 级 · {game.lastProfile.score} 分</span></h5>
+          <h5>{tr("⚡ 性能评估")} <span className="analytics-genre">{game.lastProfile.grade} {tr("级 ·")} {game.lastProfile.score} {tr("分")}</span></h5>
           <div className="kpi-row">
-            <Kpi label="预估 FPS" value={game.lastProfile.fps} />
-            <Kpi label="实体总数" value={game.lastProfile.entities?.total} />
-            <Kpi label="内存" value={`${game.lastProfile.memoryKB} KB`} />
-            <Kpi label="绘制调用" value={game.lastProfile.drawCalls} />
+            <Kpi label={tr("预估 FPS")} value={game.lastProfile.fps} />
+            <Kpi label={tr("实体总数")} value={game.lastProfile.entities?.total} />
+            <Kpi label={tr("内存")} value={`${game.lastProfile.memoryKB} KB`} />
+            <Kpi label={tr("绘制调用")} value={game.lastProfile.drawCalls} />
           </div>
           {game.lastProfile.bottlenecks?.length > 0 && (
             <ul className="diag-list" style={{ marginTop: 12 }}>
@@ -2442,11 +2419,11 @@ function TabAnalytics({ game, flash }) {
       {/* Accessibility report from audit_accessibility tool. */}
       {game.lastAccessibility && (
         <div className="chart-card" style={{ marginBottom: 16 }}>
-          <h5>♿ 无障碍评估 <span className="analytics-genre">{game.lastAccessibility.grade} 级 · {game.lastAccessibility.score} 分</span></h5>
+          <h5>{tr("♿ 无障碍评估")} <span className="analytics-genre">{game.lastAccessibility.grade} {tr("级 ·")} {game.lastAccessibility.score} {tr("分")}</span></h5>
           <div className="kpi-row">
-            <Kpi label="严重" value={game.lastAccessibility.summary?.errors} />
-            <Kpi label="警告" value={game.lastAccessibility.summary?.warnings} />
-            <Kpi label="提示" value={game.lastAccessibility.summary?.infos} />
+            <Kpi label={tr("严重")} value={game.lastAccessibility.summary?.errors} />
+            <Kpi label={tr("警告")} value={game.lastAccessibility.summary?.warnings} />
+            <Kpi label={tr("提示")} value={game.lastAccessibility.summary?.infos} />
           </div>
           {game.lastAccessibility.remediation && (
             <p style={{ marginTop: 10, color: 'var(--text-dim)', fontSize: '0.85rem' }}>{game.lastAccessibility.remediation}</p>
@@ -2461,7 +2438,7 @@ function TabAnalytics({ game, flash }) {
               ))}
             </ul>
           ) : (
-            <p style={{ marginTop: 10, color: 'var(--ok)' }}>✅ 未发现无障碍问题</p>
+            <p style={{ marginTop: 10, color: 'var(--ok)' }}>{tr("✅ 未发现无障碍问题")}</p>
           )}
         </div>
       )}
@@ -2469,15 +2446,15 @@ function TabAnalytics({ game, flash }) {
       {/* Fun factor report from analyze_fun_factor tool. */}
       {game.lastFunFactor && (
         <div className="chart-card" style={{ marginBottom: 16 }}>
-          <h5>🎮 趣味评估 <span className="analytics-genre">{game.lastFunFactor.grade} 级 · {game.lastFunFactor.total} 分</span></h5>
+          <h5>{tr("🎮 趣味评估")} <span className="analytics-genre">{game.lastFunFactor.grade} {tr("级 ·")} {game.lastFunFactor.total} {tr("分")}</span></h5>
           <div className="kpi-row">
-            <Kpi label="机制" value={`${Math.round((game.lastFunFactor.scores?.mechanics || 0) * 100)}`} />
-            <Kpi label="反馈" value={`${Math.round((game.lastFunFactor.scores?.feedback || 0) * 100)}`} />
-            <Kpi label="进度" value={`${Math.round((game.lastFunFactor.scores?.progression || 0) * 100)}`} />
-            <Kpi label="挑战" value={`${Math.round((game.lastFunFactor.scores?.challenge || 0) * 100)}`} />
-            <Kpi label="重玩" value={`${Math.round((game.lastFunFactor.scores?.replayability || 0) * 100)}`} />
-            <Kpi label="打磨" value={`${Math.round((game.lastFunFactor.scores?.polish || 0) * 100)}`} />
-            <Kpi label="创新" value={`${Math.round((game.lastFunFactor.scores?.innovation || 0) * 100)}`} />
+            <Kpi label={tr("机制")} value={`${Math.round((game.lastFunFactor.scores?.mechanics || 0) * 100)}`} />
+            <Kpi label={tr("反馈")} value={`${Math.round((game.lastFunFactor.scores?.feedback || 0) * 100)}`} />
+            <Kpi label={tr("进度")} value={`${Math.round((game.lastFunFactor.scores?.progression || 0) * 100)}`} />
+            <Kpi label={tr("挑战")} value={`${Math.round((game.lastFunFactor.scores?.challenge || 0) * 100)}`} />
+            <Kpi label={tr("重玩")} value={`${Math.round((game.lastFunFactor.scores?.replayability || 0) * 100)}`} />
+            <Kpi label={tr("打磨")} value={`${Math.round((game.lastFunFactor.scores?.polish || 0) * 100)}`} />
+            <Kpi label={tr("创新")} value={`${Math.round((game.lastFunFactor.scores?.innovation || 0) * 100)}`} />
           </div>
           {game.lastFunFactor.analysis && (
             <p style={{ marginTop: 10, color: 'var(--text-dim)', fontSize: '0.85rem' }}>{game.lastFunFactor.analysis}</p>
@@ -2486,7 +2463,7 @@ function TabAnalytics({ game, flash }) {
             <ul className="diag-list" style={{ marginTop: 12 }}>
               {game.lastFunFactor.suggestions.map((s, i) => (
                 <li key={i} className="diag diag-low">
-                  <b>[{s.dimension}] ${s.score}分</b>：{s.suggestion}
+                  <b>[{s.dimension}] ${s.score}{tr("分")}</b>：{s.suggestion}
                 </li>
               ))}
             </ul>
@@ -2495,14 +2472,14 @@ function TabAnalytics({ game, flash }) {
       )}
 
       {!report && !loading && (
-        <div className="empty-state">点击「模拟玩家行为」生成留存、会话与难度曲线分析。</div>
+        <div className="empty-state">{tr("点击「模拟玩家行为」生成留存、会话与难度曲线分析。")}</div>
       )}
 
       {report && (
         <div className="analytics-grid">
           {/* Retention curve */}
           <div className="chart-card">
-            <h5>留存曲线</h5>
+            <h5>{tr("留存曲线")}</h5>
             <RetentionChart points={report.retention?.points || []} />
             <div className="kpi-row">
               <Kpi label="D1" value={`${Math.round(report.retention.d1 * 100)}%`} />
@@ -2513,24 +2490,24 @@ function TabAnalytics({ game, flash }) {
 
           {/* Session histogram */}
           <div className="chart-card">
-            <h5>会话时长分布</h5>
+            <h5>{tr("会话时长分布")}</h5>
             <Histogram buckets={report.sessionHistogram?.buckets || []} />
           </div>
 
           {/* Difficulty heatmap */}
           <div className="chart-card">
-            <h5>难度热力图</h5>
+            <h5>{tr("难度热力图")}</h5>
             <Heatmap cells={report.difficultyHeatmap?.cells || []} />
           </div>
 
           {/* Drop-offs & suggestions */}
           <div className="chart-card">
-            <h5>流失点 & 改进建议</h5>
+            <h5>{tr("流失点 & 改进建议")}</h5>
             {report.dropOffs?.length ? (
               <ul className="drop-list">
                 {report.dropOffs.map((d, i) => (
                   <li key={i}>
-                    <span className="drop-level">关卡 {d.level}</span>
+                    <span className="drop-level">{tr("关卡")} {d.level}</span>
                     <span className={`drop-sev ${d.severity > 0.2 ? 'high' : d.severity > 0.1 ? 'mid' : 'low'}`}>
                       {Math.round(d.severity * 100)}%
                     </span>
@@ -2538,7 +2515,7 @@ function TabAnalytics({ game, flash }) {
                   </li>
                 ))}
               </ul>
-            ) : <p className="muted">未检测到明显流失点</p>}
+            ) : <p className="muted">{tr("未检测到明显流失点")}</p>}
             <div className="suggestions">
               {report.suggestions?.map((s, i) => (
                 <div key={i} className={`sug sug-${s.severity}`}>
@@ -2555,18 +2532,20 @@ function TabAnalytics({ game, flash }) {
 }
 
 function Kpi({ label, value }) {
+  const tr = useI18n();
   return (
     <div className="kpi">
       <div className="kpi-val">{value}</div>
-      <div className="kpi-lbl">{label}</div>
+      <div className="kpi-lbl">{tr(label)}</div>
     </div>
   );
 }
 
 // Pure SVG retention curve.
 function RetentionChart({ points }) {
+  const tr = useI18n();
   const W = 300, H = 120, pad = 28;
-  if (!points.length) return <div className="muted">暂无数据</div>;
+  if (!points.length) return <div className="muted">{tr("暂无数据")}</div>;
   const maxDay = Math.max(...points.map((p) => p.day), 30);
   const xs = (d) => pad + (d / maxDay) * (W - pad * 2);
   const ys = (r) => H - pad - r * (H - pad * 2);
@@ -2575,28 +2554,29 @@ function RetentionChart({ points }) {
     <svg width={W} height={H} className="chart-svg">
       <defs>
         <linearGradient id="retFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#ec4899" stopOpacity="0.35" />
-          <stop offset="1" stopColor="#ec4899" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--accent)" stopOpacity="0.35" />
+          <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
         </linearGradient>
       </defs>
       {[0.25, 0.5, 0.75].map((g) => (
         <line key={g} x1={pad} y1={ys(g)} x2={W - pad} y2={ys(g)} stroke="rgba(255,255,255,0.08)" />
       ))}
       <path d={`${path} L ${xs(maxDay)} ${H - pad} L ${xs(0)} ${H - pad} Z`} fill="url(#retFill)" />
-      <path d={path} fill="none" stroke="#ec4899" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d={path} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />
       {points.map((p, i) => (
-        <circle key={i} cx={xs(p.day)} cy={ys(p.rate)} r="3" fill="#fff" stroke="#ec4899" strokeWidth="2" />
+        <circle key={i} cx={xs(p.day)} cy={ys(p.rate)} r="3" fill="#fff" stroke="var(--accent)" strokeWidth="2" />
       ))}
-      <text x={pad} y={H - 6} fontSize="10" fill="#8e82b3">D0</text>
-      <text x={W - pad} y={H - 6} fontSize="10" fill="#8e82b3" textAnchor="end">D30</text>
+      <text x={pad} y={H - 6} fontSize="10" fill="var(--text-faint)">D0</text>
+      <text x={W - pad} y={H - 6} fontSize="10" fill="var(--text-faint)" textAnchor="end">D30</text>
     </svg>
   );
 }
 
 // Pure SVG session length histogram.
 function Histogram({ buckets }) {
+  const tr = useI18n();
   const W = 300, H = 120, pad = 24;
-  if (!buckets.length) return <div className="muted">暂无数据</div>;
+  if (!buckets.length) return <div className="muted">{tr("暂无数据")}</div>;
   const max = Math.max(...buckets.map((b) => b.share), 0.01);
   const bw = (W - pad * 2) / buckets.length;
   return (
@@ -2608,8 +2588,8 @@ function Histogram({ buckets }) {
         return (
           <g key={i}>
             <rect x={x + 2} y={y} width={bw - 4} height={h} rx="4"
-              fill={`rgba(167,139,250,${0.4 + (b.share / max) * 0.6})`} />
-            <text x={x + bw / 2} y={H - 6} fontSize="9" fill="#8e82b3" textAnchor="middle">
+              fill={`rgba(243,112,33,${0.4 + (b.share / max) * 0.6})`} />
+            <text x={x + bw / 2} y={H - 6} fontSize="9" fill="var(--text-faint)" textAnchor="middle">
               {b.rangeMin}m
             </text>
           </g>
@@ -2621,7 +2601,8 @@ function Histogram({ buckets }) {
 
 // Pure SVG difficulty heatmap (horizontal bar per level).
 function Heatmap({ cells }) {
-  if (!cells.length) return <div className="muted">暂无数据</div>;
+  const tr = useI18n();
+  if (!cells.length) return <div className="muted">{tr("暂无数据")}</div>;
   return (
     <div className="heatmap">
       {cells.map((c) => (
