@@ -26,7 +26,7 @@ function mockModel(t, turns) {
   });
   return requests;
 }
-const provider = { apiKey: 'test-key', model: 'test', baseURL: 'https://example.invalid/v1' };
+const provider = { apiKey: 'test', model: 'test', baseURL: 'https://example.invalid/v1' };
 
 test('GenPlay handles multiple sequential calls, focus, SSE, history and final reply', async t => {
   const requests = mockModel(t, [
@@ -306,4 +306,111 @@ test('GenPlay receives a recorded summary, never the player tape, and cannot for
   assert.match(requests[1].messages.at(-1).content,/实玩进化/);
   assert.ok(!JSON.stringify(requests).includes(JSON.stringify(tape)));
   assert.ok(!JSON.stringify(agent.memory.get('probe')).includes(JSON.stringify(tape)));
+});
+
+test('GenPlay loads a compact catalog, expands once and resets on a new message', async t => {
+  const requests = mockModel(t, [
+    [['load_tool_catalog',{}]], [['list_games',{}]], '已查看。', '继续。',
+  ]);
+  const agent = createAgent({provider,gameService:{list:async()=>[]}});
+  const events = [];
+  const send = message => agent.handleMessage({sessionId:'catalog',message,onEvent:e=>events.push(e)});
+  const result = await send('查看作品');
+  await send('继续');
+  const names = index => requests[index].tools.map(t=>t.function.name);
+  assert.ok(names(0).includes('load_tool_catalog'));
+  assert.ok(!names(0).includes('compose_music'));
+  assert.deepEqual(names(1),agent.tools.listNames());
+  assert.deepEqual(names(2),names(1));
+  assert.deepEqual(names(3),names(0));
+  assert.deepEqual(result.toolTrace,[{tool:'list_games',ok:true}]);
+  assert.deepEqual(events.filter(e=>e.type==='plan').map(e=>e.tools),[['list_games']]);
+  assert.equal(requests[1].messages.at(-1).tool_call_id,'call_1_0');
+});
+
+test('GenPlay routes multilingual briefs to creative tools and combines disciplines', async t => {
+  const briefs = ['add music','添加配乐','音楽を作る','음악 만들기','añade música','创作角色对话、背景画面和音乐'];
+  const requests = mockModel(t,briefs.map(()=>'OK'));
+  const {send} = shooterFixture(true);
+  for (const brief of briefs) await send(brief);
+  for (const request of requests) assert.ok(request.tools.some(t=>t.function.name==='compose_music'));
+  const combined = requests.at(-1).tools.map(t=>t.function.name);
+  assert.ok(combined.includes('generate_dialogue_tree'));
+  assert.ok(combined.includes('generate_asset'));
+});
+
+test('GenPlay reuses requested playtest conditions for that work only, with a fresh baseline',async t=>{
+  const requests=mockModel(t,[
+    [['play_test',{duration:2,seed:75}]],'已试玩。',
+    [['edit_config_field',{path:'player.speed',value:7}]],'已检查。',
+    [['edit_config_field',{path:'player.speed',value:6}]],'已检查。',
+  ]);
+  const {agent,send,games}=shooterFixture(true);
+  const trial=await send('自动试玩 2 秒，种子 75');
+  assert.equal(trial.playtest.seed,75);
+  games.get('one').config.player.speed=8;
+  const edit=await send('把玩家速度调到 7');
+  assert.equal(edit.checks[0].duration,2);
+  assert.equal(edit.checks[0].seed,75);
+  assert.equal(edit.checks[0].before.frames,120);
+  assert.match(requests[2].messages[0].content,/"seed":75/);
+  const other=await agent.handleMessage({sessionId:'probe',message:'调速',selectedGameId:'two'});
+  assert.equal(other.checks[0].duration,3);
+  assert.equal(other.checks[0].seed,42);
+  assert.doesNotMatch(requests[4].messages[0].content,/Last requested playtest/);
+});
+
+test('GenPlay interrupts a dependent batch when a new game cannot be created',async t=>{
+  const requests=mockModel(t,[[['remix_game',{sourceGameId:'missing'}],
+    ['edit_config_field',{path:'player.speed',value:8}]]]);
+  const {send,games}=shooterFixture(true);
+  const result=await send('复刻并调整速度');
+  assert.equal(requests.length,1);
+  assert.deepEqual(result.toolTrace,[{tool:'remix_game',ok:false}]);
+  assert.equal(games.get('one').config.player.speed,3);
+  assert.match(result.reply,/未能创建新作品/);
+});
+
+test('GenPlay streams the opening words before the model finishes', {timeout:3000}, async t=>{
+  const enc = new TextEncoder();
+  let controller;
+  const body = new ReadableStream({start(c){controller=c;}});
+  const send = (content,finish_reason=null) => controller.enqueue(enc.encode('data: ' +
+    JSON.stringify({choices:[{index:0,delta:{content},finish_reason}]}) + '\n\n'));
+  t.mock.method(globalThis,'fetch',async()=>new Response(body,{headers:{'Content-Type':'text/event-stream'}}));
+  const agent=createAgent({provider});
+  const chunks=[];
+  send('雨落');
+  const result=await agent.handleMessage({sessionId:'stream',message:'给作品起名',onEvent:event=>{
+    if (event.type!=='reply_token') return;
+    chunks.push(event.chunk);
+    if (chunks.length===1) {
+      send('星港','stop');
+      controller.enqueue(enc.encode('data: [DONE]\n\n'));
+      controller.close();
+    }
+  }});
+  assert.deepEqual(chunks,['雨落','星港']);
+  assert.equal(result.reply,'雨落星港');
+});
+
+test('GenPlay local edits keep the previous chat experiment, including a zero seed',async()=>{
+  const {send} = shooterFixture();
+  const trial = await send('自动试玩 2 秒，种子 0');
+  assert.equal(trial.playtest.seed,0);
+  const next = await send('把玩家速度改成 6');
+  assert.equal(next.checks[0].seed,0);
+  assert.equal(next.checks[0].before.frames,120);
+});
+
+test('GenPlay returns field feedback and accepts the corrected call on the next step',async t=>{
+  const requests=mockModel(t,[
+    [['play_test',{duration:60}]],
+    [['play_test',{duration:2}]],'检查完成。',
+  ]);
+  const {send}=shooterFixture(true);
+  const result=await send('检查当前关卡');
+  assert.deepEqual(result.toolTrace.map(step=>step.ok),[false,true]);
+  assert.match(JSON.parse(requests[1].messages.at(-1).content).error,/duration/);
+  assert.equal(result.playtest.frames,120);
 });

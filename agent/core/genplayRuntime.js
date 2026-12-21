@@ -1,3 +1,5 @@
+import { catalogName, toolScope } from './toolScope.js';
+import { runAction, runSession } from './agentKernel.js';
 import { fieldError } from './actionContract.js';
 import { playEvidence } from './playEvidence.js';
 import { toolLabel } from '../../shared/genplay.js';
@@ -25,7 +27,7 @@ function observation(result) {
   const data = {
     ok, error, summary, gameId: game?.id || gameId, name: game?.name, genre: game?.genre,
     games: games?.map?.(({ id, name, genre }) => ({ id, name, genre })),
-    issues, diagnostics, score, duration, frames, hint, outcome: result.outcome, shareLink, diffs, suggestions,
+    issues, diagnostics, score, duration, seed:result.seed, frames, firstScoreFrame:result.firstScoreFrame, hint, outcome: result.outcome, shareLink, diffs, suggestions,
     description, concepts, sections, config: game?.config, verification:result.verification,
   };
   const full = JSON.stringify(data);
@@ -44,14 +46,15 @@ function observation(result) {
 export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId, signal }) {
   const state = { lastGameId:focusGameId, gameSnap:null, intent:{name:'chat',args:{}},
     toolResults:[], editorActions:[], attempts:0, failures:0 };
-  const evidence = playEvidence();
+  const evidence = playEvidence(agent.memory.get(sessionId));
   let remix;
   const canRun = () => !signal?.aborted && state.attempts < agent.maxSteps && state.failures < 2;
 
-  async function call(name, raw = {}, background = false) {
-    if (signal?.aborted || (!background && !canRun())) return {ok:false,error:'本轮已停止'};
-    const start = performance.now();
-    if (!background) state.attempts++;
+  // Preparation is deliberately sequential. Earlier calls in the same batch
+  // can change focus or create a copy that later calls must target.
+  let issue;
+  function prepare(name, raw) {
+    issue = null;
     const tool = agent.tools.get(name);
     const validBag = raw && typeof raw === 'object' && !Array.isArray(raw);
     const { args } = tool && validBag ? repairToolCall(name,raw,agent.tools) : {args:{}};
@@ -61,9 +64,15 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
     if (name === 'compare_feel') delete args.recording;
     for (const key of Object.keys(args)) if (args[key] === undefined) delete args[key];
 
+    issue = !validBag ? '操作参数应为对象' : fieldError(tool.parameters, args);
+    if (issue) throw new Error(issue);
+    return args;
+  }
+
+  async function execute(name,args,background,problem) {
+    const start = performance.now();
+    if (!background) state.attempts++;
     emit?.({ type:'tool_start', tool:name, args });
-    const problem = !tool ? '当前创作工具不可用'
-      : !validBag ? '操作参数应为对象' : fieldError(tool.parameters, args);
     let result;
     if (problem) {
       result = {ok:false,error:problem};
@@ -71,7 +80,7 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
       if (!background && state.intent.name === 'chat') state.intent = { name, tool:name, args };
       let before;
       result = await agent.runTool(name,args,context,sessionId,snapshot => { before = snapshot; });
-      if (name === 'play_test' || name === 'run_game') await evidence.tested(args,result,signal);
+      if (name === 'play_test' || name === 'run_game') await evidence.tested(args,result,signal,!background && name === 'play_test');
       else evidence.record(name,args,result,before);
       if (result.ok && !background) {
         if (name === 'remix_game' && result.gameId) {
@@ -90,23 +99,54 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
     const durationMs = Math.round((performance.now()-start)*10)/10;
     state.toolResults.push({tool:name,result,durationMs,background});
     emit?.({type:'tool_end',tool:name,ok:result.ok,summary:result.error || result.summary,durationMs,background});
-    return result;
+    // Only online batches need text, after verification has completed.
+    return {content:[],details:{index:state.toolResults.length - 1},isError:!result.ok};
+  }
+
+  function asTool({name,description,parameters},background = false) {
+    return {name,description,parameters,label:toolLabel(name),
+      prepareArguments:raw => prepare(name,raw),
+      execute:(_id,args) => execute(name,args,background),
+    };
+  }
+
+  // Validation failures occur before tool execution. Count them once and
+  // return the same compact result shape used by successful operations.
+  async function resolve(name, output, background = false) {
+    if (output.details?.index === undefined) {
+      if (signal?.aborted || (!background && !canRun())) return {ok:false,error:'本轮已停止'};
+      const problem = agent.tools.has(name) ? issue || '工具参数或执行结果无效' : '当前创作工具不可用';
+      output = await execute(name,{},background,problem);
+    }
+    return state.toolResults[output.details.index].result;
+  }
+
+  async function call(name,raw = {},background = false) {
+    if (signal?.aborted || (!background && !canRun())) return {ok:false,error:'本轮已停止'};
+    const tool = agent.tools.get(name);
+    const output = await runAction(name,raw,tool && asTool(tool,background),signal);
+    return resolve(name,output,background);
   }
 
   async function verify() {
     const completed = [];
     for (const id of [...evidence.pending.keys()]) {
       if (signal?.aborted) break;
-      const r = await call('play_test',{gameId:id,duration:3,seed:42},true);
+      const r = await call('play_test',{gameId:id,...evidence.conditions(id)},true);
       if (!r.verification) evidence.failed(id,r.error);
       completed.push(evidence.checks.get(id));
     }
     return completed;
   }
-  return { state, call, verify, checks:evidence.checks, canRun };
+  return { state, call, verify, checks:evidence.checks, canRun, asTool, resolve,
+    trials:evidence.trials, previousTrial:evidence.previous.get(focusGameId) };
 }
 
-function conversation(systemPrompt, history, message) {
+function conversation(systemPrompt, history, message, previousTrial) {
+  if (previousTrial) {
+    systemPrompt += '\n[Last requested playtest for the focused game] ' + JSON.stringify(previousTrial)
+      + '\nHistorical measurements only. Automatic checks reuse its duration and seed. Compare against a fresh baseline after edits.';
+  }
   const recent = history.slice(-12)
     .filter(m => ['assistant','user'].includes(m.role) && typeof m.content === 'string')
     .map(({role,content}) => ({ role, content:content.slice(0,3000) }));
@@ -119,49 +159,56 @@ export async function runOnlineTurn(agent, request) {
   const { message, emit, history, systemPrompt, signal } = request;
   const turn = createGenPlayTurn(agent,request);
   const { state } = turn;
-  const messages = conversation(systemPrompt,history,message);
+  const messages = conversation(systemPrompt,history,message,turn.previousTrial);
   const tools = agent.tools.describe();
+  const scope = toolScope(tools,request);
   const executed = new Set();
+  const batchResults = new Map();
   let reply, stopped;
+  const canRun = () => !stopped && turn.canRun();
   try {
-    while (turn.canRun()) {
-      const {fullText, calls} = await agent.provider.planTurn(messages,tools,signal,
-        chunk => emit?.({type:'reply_token', chunk}));
-      if (!calls.length) {
-        reply = fullText.trim();
-        break;
-      }
-      if (calls.some(c => executed.has(c.id))) {
-        stopped = '已停止重复的操作，已完成的修改会保留。';
-        break;
-      }
-      const batch = calls.slice(0, agent.maxSteps - state.attempts);
-      emit?.({type:'plan',tools:batch.map(c => c.name)});
-      const results = [];
-      for (const {id,name,args} of batch) {
-        if (!turn.canRun()) break;
-        executed.add(id);
-        const result = await turn.call(name,args);
-        results.push({id,result});
-        // Never apply an edit intended for a new work to the previous focus.
-        if (!result.ok && newWork.has(name)) {
-          stopped = '未能创建新作品，后续操作已停止。';
-          break;
+    if (canRun()) reply = await runSession({
+      provider:agent.provider, messages, signal, emit, canRun,
+      tools:[...tools.map(tool => turn.asTool(tool)),scope.catalog], schemas:scope.schemas,
+      admit(calls) {
+        if (!canRun() || !calls.length) return [];
+        for (const {id} of calls) {
+          if (executed.has(id)) {
+            stopped = '已停止重复的操作，已完成的修改会保留。';
+            return [];
+          }
+          executed.add(id);
         }
-      }
-      for (const check of await turn.verify()) {
-        const target = results.findLast(({result:r}) => r.ok && (r.game?.id || r.gameId) === check.id);
-        if (target) target.result = {...target.result, verification:check};
-      }
-      if (stopped || !turn.canRun()) break;
-      messages.push({
-        role:'assistant', content:fullText || null,
-        tool_calls:batch.map(({id,name,args}) => ({id,type:'function',function:{name,arguments:JSON.stringify(args)}})),
-      });
-      for (const {id,result} of results) {
-        messages.push({role:'tool',tool_call_id:id,content:observation(result)});
-      }
-    }
+        // One discovery request per turn, separate from the creator's action budget.
+        const discover = calls.find(c => c.name === catalogName);
+        const batch = calls.filter(c => c.name !== catalogName).slice(0,agent.maxSteps - state.attempts);
+        if (batch.length) emit?.({type:'plan',tools:batch.map(c => c.name)});
+        if (discover && !scope.isExpanded()) batch.unshift({...discover,args:{}});
+        if (!batch.length) stopped = '已加载全部创作工具，未收到新的操作。';
+        return batch;
+      },
+      async onResult(id,name,output) {
+        if (stopped || output.details?.catalog) return;
+        const result = await turn.resolve(name,output);
+        batchResults.set(id,result);
+        if (!result.ok && newWork.has(name)) stopped = '未能创建新作品，后续操作已停止。';
+      },
+      async finishTurn(results) {
+        const pending = new Map((await turn.verify()).map(check => [check.id,check]));
+        // Give the last successful action on each work its verification.
+        // Native tool messages remain paired with the provider's call IDs.
+        for (const entry of [...results].reverse()) {
+          const result = batchResults.get(entry.toolCallId);
+          if (!result) continue;
+          const id = result.game?.id || result.gameId;
+          const check = result.ok && pending.get(id);
+          if (check) pending.delete(id);
+          const data = check ? {...result,verification:check} : result;
+          entry.content = [{type:'text',text:observation(data)}];
+        }
+        batchResults.clear();
+      },
+    });
   } catch {
     // A broken connection can follow a successful write. Never replay that turn.
     stopped = '模型未完成回复，请检查模型配置、网络或服务限额。';

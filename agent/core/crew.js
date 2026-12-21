@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 /**
  * SpecialistCrew - GenPlay multi-agent specialist team.
  *
@@ -81,7 +82,7 @@ export class SpecialistCrew {
     const genre = this._inferGenre(brief, ctx);
     const shared = { brief, genre, ...ctx, assetLibrary: this.assetLibrary };
     const outputs = await Promise.all(this.specialists.map((s) => s.propose(shared).catch((e) => ({
-      role: s.role, ok: false, error: e.message, summary: `${s.role} 提案失败`,
+      role: s.role, ok: false, error: publicError(e), summary: `${s.role} 提案失败`,
     }))));
     const merged = this._merge(genre, outputs, shared);
     return { blueprint: merged, specialists: outputs, genre };

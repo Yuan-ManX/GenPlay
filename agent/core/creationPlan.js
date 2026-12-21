@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { toolLabel } from '../../shared/genplay.js';
+import { MODIFYING_TOOLS } from './undoManager.js';
 import { fieldError } from './actionContract.js';
 import { createGenPlayTurn } from './genplayRuntime.js';
 
@@ -15,8 +16,8 @@ const commands = new Map([
   ['执行计划','run'],['按计划执行','run'],['继续计划','run'],['继续执行计划','run'],
   ['执行下一步','next'],['只做下一步','next'],['取消计划','cancel'],['更新计划版本','refresh'],
 ]);
-const previewPrefix = /^(?:请|帮我)?(?:先规划|只规划|先列计划|只列计划|创作计划|制定计划|预览计划|计划)\s*[：:]\s*/;
-const separators = /(?:[，,。；;\s]*)(?:然后|接着|最后|之后|再(?=把|将|用|调|设置|应用|自动|试玩|运行|检查|导出|给|为|生成|添加|修改)|→|->|[；;\n]|\bthen\b)(?:[，,\s]*)/i;
+const previewPrefix = /^(?:请|帮我)?(?:先规划|只规划|先列计划|只列计划|创作计划|制定计划|预览计划|计划(?=[：:]))[，,：:\s]*/;
+const separators = /(?:然后|接着|最后|之后|再(?=把|将|用|调|设置|应用|自动|试玩|运行|检查|导出|给|为|生成|添加|修改)|→|->|[；;\n]|\bthen\b)(?:[，,\s]*)/i;
 
 function parseStep(agent, text, index) {
   const {name,args} = agent.planner.detectIntent(text,[]);
@@ -59,22 +60,27 @@ function snapshot(plan) {
 // Re-parse the original step from memory on resume. Never trust stored executable
 // arguments or accept an edited target from the client.
 export async function runCreationPlan(agent, request) {
-  const {sessionId,context,signal,emit,focusGameId,message} = request;
+  const {sessionId,context,signal,emit,message} = request;
+  const focusGameId = message.trim().match(/\s+game#([\w-]+)$/i)?.[1] || request.focusGameId;
   const text = message.trim().replace(/\s+game#[\w-]+$/i,'').trim();
   const explicit = previewPrefix.test(text);
-  const edit = text.match(/^(?:把|将)?第\s*(\d+)\s*步(?:改为|改成|换成|[：:])\s*(.+)$/);
+  const edit = text.match(/^(?:把|将)?第\s*(\d+)\s*步(?:改为|改成|换成|[：:])\s*([\s\S]+)$/);
   const command = commands.get(text.replace(/[。！!]$/,'')) || (edit && 'edit');
-  const parts = text.replace(previewPrefix,'').split(separators).map(p=>p.trim().replace(/^(?:先|第一步[：:]?)\s*/,'')).filter(Boolean);
-  if (!command && !explicit && (parts.length < 2 || /[?？]|能否|怎么|如何|如果|是否/.test(text))) return null;
+  const parts = text.replace(previewPrefix,'').split(separators).map(p=>p.trim().replace(/[，,。]+$/,'').replace(/^(?:先|第一步[：:]?)\s*/,'')).filter(Boolean);
+  if (!request.planId && !command && !explicit && (parts.length < 2 || /[?？]|能否|怎么|如何|如果|是否/.test(text))) return null;
   let plan = agent.memory.getPlan(sessionId);
   const turn = createGenPlayTurn(agent,{sessionId,context,emit,signal,focusGameId});
   const finish = reply => agent.finishMessage({ ...turn.state,sessionId,message,turn,emit,signal,
     runtime:'genplay-local',reply,intent:{name:'creation_plan',args:{}},creationPlan:snapshot(plan) });
   const checkpoint = (durable=false) => {
     plan.revision = randomUUID();
-    agent.memory.setPlan(sessionId,plan,durable);
+    if (agent.memory.setPlan(sessionId,plan,durable) === false) return false;
     emit?.({type:'creation_plan',plan:snapshot(plan)});
+    return true;
   };
+  if (request.planId && (!command || request.planId !== plan?.revision)) {
+    return finish('旧计划已失效，请核对最新进度。');
+  }
   if (!command) {
     if (!parts.length || parts.length > 12 || parts.some(p=>p.length>500)) {
       return explicit ? finish('请列出 1 至 12 步，每步最多 500 字。') : null;
@@ -86,18 +92,20 @@ export async function runCreationPlan(agent, request) {
     if (plan && !['completed','cancelled'].includes(plan.status)) {
       return finish('当前计划还有未完成的步骤。可以继续计划，或先取消计划再安排新任务。');
     }
+    const target = !first.create && focusGameId;
+    const game = target && await agent.gameService?.getById(target);
+    if (target && !game) return finish('没有找到当前作品，请选中作品后重新规划。');
     plan = {id:randomUUID(),status:'ready',steps};
-    if (!first.create && focusGameId) {
-      const game = await agent.gameService?.getById(focusGameId);
-      if (!game) return finish('没有找到当前作品，请选中作品后重新规划。');
-      bind(plan,game);
-    }
+    if (game) bind(plan,game);
     agent.planMemory.clear(sessionId);
     checkpoint();
-    if (explicit) return finish('已排好 ' + steps.length + ' 步，尚未执行。可执行下一步，或说「把第 2 步改为自动试玩 5 秒」。');
+    if (explicit) {
+      const blocked = steps.findIndex(s=>s.status==='blocked');
+      const hint = blocked >= 0 ? '请先调整第 ' + (blocked+1) + ' 步。' : '可以修改步骤，也可以选择执行。';
+      return finish('已排好 ' + steps.length + ' 步，尚未执行。' + hint);
+    }
   } else {
     if (!plan) return finish('当前会话没有创作计划。试试「创作计划：创建一个射击游戏，然后自动试玩 5 秒」。');
-    if (request.planId && request.planId !== plan.revision) return finish('旧计划已失效，这是当前计划。');
     if (command === 'show' || ['completed','cancelled'].includes(plan.status)) {
       return finish(progress(plan) + (plan.status === 'cancelled' ? '其余步骤已取消。' : ''));
     }
@@ -106,6 +114,7 @@ export async function runCreationPlan(agent, request) {
       checkpoint(true);
       return finish('已取消剩余步骤。已完成的修改保留。');
     }
+    if (plan.steps.some(s=>s.status==='running')) return finish('上次运行中断，无法确认该步是否已写入。请核对作品，取消计划后重新安排剩余步骤。');
     if (command === 'edit') {
       const i = Number(edit[1])-1;
       if (!plan.steps[i] || ['done','running'].includes(plan.steps[i].status)) return finish('只能调整未执行或失败的步骤。');
@@ -120,7 +129,6 @@ export async function runCreationPlan(agent, request) {
     }
   }
   const next = plan.steps.findIndex(s=>s.status!=='done');
-  if (plan.steps.some(s=>s.status==='running')) return finish('上次运行中断，无法确认该步是否已写入。请核对作品，取消计划后重新安排剩余步骤。');
   if (next < 0) return finish(progress(plan));
   const first = parseStep(agent,plan.steps[next].text,next);
   if (first.problem) return finish('第 ' + (next+1) + ' 步需要调整。' + first.problem);
@@ -161,7 +169,11 @@ export async function runCreationPlan(agent, request) {
     }
     plan.status = 'running';
     Object.assign(step,{status:'running',detail:''});
-    checkpoint(true);
+    if (!checkpoint(true)) {
+      step.status = 'failed';
+      step.detail = '未能保存进度，已暂停。请检查存储后再继续。';
+      break;
+    }
     const result = await turn.call(name,params);
     delete context.planTarget;
     const status = result.ok ? 'done' : 'failed';
@@ -172,14 +184,18 @@ export async function runCreationPlan(agent, request) {
       step.status = 'running';
       break;
     }
-    const id = create ? result.game?.id || result.gameId : plan.gameId;
-    const current = result.game || await agent.gameService?.getById(id);
-    if (current) bind(plan,current);
-    else { plan.gameId = id; break; }
+    // A read that overlaps another edit must never adopt that edit's version.
+    if (name === 'run_game') plan.version = result.version ?? null;
+    else if (create || (MODIFYING_TOOLS.has(name) && !result.readOnly)) {
+      const current = result.game || (create && await agent.gameService?.getById(result.gameId));
+      if (!current?.id) { step.status = 'running'; break; }
+      bind(plan,current);
+    }
   }
   const done = count(plan);
   plan.status = done === plan.steps.length ? 'completed' : 'paused';
-  checkpoint(true);
+  if (!checkpoint(true)) return finish(progress(plan) + '保存进度失败，请核对作品。');
+  if (plan.steps.some(s=>s.status==='running')) return finish(progress(plan) + '写入结果待核对，请先检查作品。');
   const failed = plan.steps.find(s=>s.status==='failed');
   return finish(progress(plan) + (failed ? '第 ' + (done+1) + ' 步未完成。' + failed.detail :
     plan.status === 'completed' ? '全部步骤已执行。' : '发送「继续计划」可从第 ' + (done+1) + ' 步接着做。'));
