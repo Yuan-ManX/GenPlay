@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 import { greeting, studioGuide } from './studioGuide.js';
 import { asksForEcho, asksForPlayAdvice, asksForReview, extractTweakInline } from './planner.js';
 import { runtime, toolLabel } from '../../shared/genplay.js';
@@ -79,7 +80,7 @@ export class AgentOrchestrator {
 
   /**
    * Return the last tool-call trace for a session (for agent_explain).
-   * Shape: { steps: [{ tool, ok, summary, error, durationMs }], message, startedAt }
+   * Shape: { steps: [{ tool, ok, summary, error, durationMs }], message, recordedAt }
    */
   getLastTrace(sessionId) {
     return this.lastTraces.get(sessionId) || this.memory.get(sessionId).findLast(m=>m.meta?.activity)?.meta.activity || null;
@@ -92,10 +93,10 @@ export class AgentOrchestrator {
   _recordTrace(sessionId, message, intent, toolResults) {
     const previous = this.getLastTrace(sessionId);
     if (previous && (!toolResults.length || toolResults.every(t=>t.tool==='agent_explain'))) return;
-    this.lastIntents.set(sessionId, intent ? JSON.parse(JSON.stringify(intent)) : null);
+    this.lastIntents.set(sessionId, intent ? {name:intent.name} : null);
     this.lastTraces.set(sessionId, {
-      message,
-      startedAt: new Date().toISOString(),
+      message:message.slice(0,280),
+      recordedAt: new Date().toISOString(),
       steps: toolResults.map((t) => ({
         tool: t.tool,
         ok: !!t.result.ok,
@@ -198,6 +199,15 @@ export class AgentOrchestrator {
     return bits.join(', ');
   }
 
+  planStatus(sessionId) {
+    const plan = this.memory.getPlan(sessionId);
+    if (!plan) return this.planMemory.statusLine(sessionId);
+    if (['completed','cancelled'].includes(plan.status)) return null;
+    const done = plan.steps.filter(s=>s.status==='done').length;
+    return 'Saved plan ' + done + '/' + plan.steps.length + ' (' + plan.status +
+      '). Pending actions require an explicit plan command. Do not execute them from history.';
+  }
+
   detectFocusGameId(session) {
     if (!session?.intents?.length) return null;
     for (let i = session.intents.length - 1; i >= 0; i--) {
@@ -221,7 +231,7 @@ export class AgentOrchestrator {
   async handleMessage(request) {
     const { sessionId } = request;
     if (typeof request.message !== 'string' || !request.message.trim()) throw new Error('消息不能为空');
-    if (this.activeSessions.has(sessionId)) throw new Error('当前会话仍在处理中');
+    if (this.activeSessions.has(sessionId)) throw Object.assign(new Error('当前会话仍在处理中'),{status:409});
     this.activeSessions.add(sessionId);
     try {
       return await this._handleMessage(request);
@@ -269,7 +279,7 @@ export class AgentOrchestrator {
       const game = focusGameId && this.gameService ? await this.gameService.getById(focusGameId) : null;
       const systemPrompt = this.buildSystemPrompt({
         summary: session.summary, currentGameId: focusGameId, availableGenres: ALL_GENRES,
-        planStatus: this.planMemory.statusLine(sessionId), game,
+        planStatus: this.planStatus(sessionId), game,
       });
       const turn = await runOnlineTurn(this, { message, sessionId, context, emit, history, focusGameId, systemPrompt, signal });
       return this.finishMessage({ ...turn, sessionId, message, emit, signal, runtime: runtime.online });
@@ -357,7 +367,7 @@ export class AgentOrchestrator {
       }
       const pick = await this.provider.pickTool({
         systemPrompt:this.buildSystemPrompt({ summary:session.summary, currentGameId:lastGameId,
-          availableGenres:ALL_GENRES,planStatus:this.planMemory.statusLine(sessionId),game:gameSnap }),
+          availableGenres:ALL_GENRES,planStatus:this.planStatus(sessionId),game:gameSnap }),
         history:loopHistory.slice(-12),userMessage:message,toolSchemas:this.tools.describe(),
       });
       if (!pick.tool || !this.tools.has(pick.tool) || toolResults.some(t => t.tool === pick.tool) ||
@@ -439,21 +449,24 @@ export class AgentOrchestrator {
       if (check.issues.length) reply += '\n' + check.issues.join('，');
     }
 
-    if (emit) emit({ type: 'reply', reply });
-
     // Persist the decision trace for agent_explain introspection.
     this._recordTrace(sessionId, message, intent, toolResults);
 
     const toolTrace = toolResults.map((t) => ({ tool: t.tool, ok: t.result.ok }));
     const meta = { intent:{name:intent.name}, toolTrace, runtime, checks };
     if (toolResults.some(t=>t.tool!=='agent_explain')) meta.activity = this.getLastTrace(sessionId);
+    if (turn.trials.size) meta.trials = [...turn.trials.values()];
     if (creationPlan) meta.creationPlan = creationPlan;
     if (lastGameId) meta.currentGameId = lastGameId;
     if (critique) meta.critique = { score: critique.score, issues: critique.issues.length };
 
     this.memory.push(sessionId, { role: 'user', content: message });
     this.memory.push(sessionId, { role: 'assistant', content: reply, meta });
+    if (creationPlan && this.memory.save?.() === false) {
+      reply += '\n本次进度尚未写入磁盘，重启前请核对作品。';
+    }
 
+    if (emit) emit({ type: 'reply', reply });
     const topLevel = {
       ...(creationPlan ? {creationPlan} : {}),
       sessionId, runtime, checks, reply, intent, toolTrace, toolResults, editorActions,
@@ -579,7 +592,7 @@ export class AgentOrchestrator {
       if (raw.ok) this.planMemory?.markStepCompleted(sessionId, toolName);
       return raw;
     } catch (err) {
-      return { ok: false, error: err.message || String(err), summary: toolLabel(toolName) + '未完成' };
+      return { ok: false, error: publicError(err), summary: toolLabel(toolName) + '未完成' };
     } finally {
       if (locked) this.writingGames.delete(locked);
     }
@@ -838,7 +851,7 @@ export class AgentOrchestrator {
 
   synthesizeReply({ userMessage, intent, toolResults, critique, fallbackHistory, sessionSummary, sessionId }) {
     if (toolResults.length === 0) {
-      const sys = this.buildSystemPrompt({ summary: sessionSummary, availableGenres: ALL_GENRES, planStatus: this.planMemory.statusLine(sessionId) });
+      const sys = this.buildSystemPrompt({ summary: sessionSummary, availableGenres: ALL_GENRES, planStatus: this.planStatus(sessionId) });
       return this.provider.chatSync
         ? this.provider.chatSync({ systemPrompt: sys, history: fallbackHistory, userMessage })
         : this.buildRuleReply(userMessage, intent);
@@ -909,6 +922,7 @@ export class AgentOrchestrator {
   }
 
   reset(sessionId) {
+    if (this.activeSessions.has(sessionId)) throw Object.assign(new Error('创作尚未结束，请稍后再删除会话。'),{status:409});
     this.memory.clear(sessionId);
     this.tools.get?.('compare_feel')?.clearSession?.(sessionId);
     this.pendingBlueprints.delete(sessionId);

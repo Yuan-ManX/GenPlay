@@ -32,7 +32,7 @@ test('restoring session metadata preserves original messages and normalizes old 
 test('server and agent configuration keep model credentials with their endpoint',()=>{
   const old = { OPENAI_API_KEY:'old', OPENAI_BASE_URL:'https://old.invalid/', OPENAI_MODEL:'old-model' };
   const config = { ...old, GENPLAY_MODEL_URL:'https://new.invalid/v1/', GENPLAY_MODEL:'new-model' };
-  assert.equal(modelSettings(old).apiKey,'old');
+  assert.equal(modelSettings(old).apiKey,'');
   assert.equal(modelSettings(config).apiKey,'');
   assert.deepEqual(modelSettings({...config, GENPLAY_MODEL_KEY:'new'}),
     {baseURL:'https://new.invalid/v1',apiKey:'new',model:'new-model'});

@@ -10,9 +10,32 @@ function metrics(report) {
   return { frames, score, status, outcome, firstScoreFrame:report.firstScoreFrame, issues:report.issues?.length || 0 };
 }
 
+// Remember simulation conditions, never a recording or a mutable game snapshot.
+// The next comparison always runs both versions again with matching inputs.
+function recentTrials(history) {
+  const trials = new Map();
+  for (const message of history) {
+    if (message.role !== 'assistant' || !Array.isArray(message.meta?.trials)) continue;
+    for (const item of message.meta.trials) {
+      if (!item?.id || !Number.isSafeInteger(item.seed) || !Number.isFinite(item.duration)
+        || item.duration < 1 || item.duration > 30) continue;
+      trials.set(item.id,item);
+    }
+  }
+  return trials;
+}
+
 // One baseline per work, captured before the first successful edit of a turn.
 // A later edit invalidates only that work's previous verification.
-export function playEvidence() {
+export function playEvidence(history = []) {
+  const previous = recentTrials(history);
+  const trials = new Map();
+  function conditions(id) {
+    // Keep automatic baselines fixed for this entire message. An explicit
+    // experiment becomes the default at the next message boundary.
+    const {duration,seed} = previous.get(id) || {duration:3,seed:42};
+    return {duration,seed};
+  }
   const pending = new Map();
   const first = new Map();
   const checks = new Map();
@@ -22,6 +45,7 @@ export function playEvidence() {
     const id = game?.id || result.gameId || args.gameId;
     if (!id) return;
     if (tool === 'delete_game') {
+      trials.delete(id);
       pending.delete(id);
       checks.delete(id);
       return;
@@ -33,10 +57,14 @@ export function playEvidence() {
     pending.set(id, { name:game?.name || before?.name || id, before:first.get(id) });
     checks.delete(id);
   }
-  async function tested(args, result, signal) {
+  async function tested(args, result, signal, remember) {
     const id = result.gameId || args.gameId;
     const change = pending.get(id);
-    if (!change || !Number.isFinite(result.frames)) return;
+    if (!Number.isFinite(result.frames)) return;
+    if (remember && result.ok && id) {
+      trials.set(id,{id,seed:result.seed,duration:result.duration,...metrics(result)});
+    }
+    if (!change) return;
     pending.delete(id);
     const check = { id, name:change.name, seed:result.seed, duration:result.duration,
       after:metrics(result), summary:result.summary, issues:result.issues.slice(0,5) };
@@ -62,5 +90,5 @@ export function playEvidence() {
     checks.set(id,{ id, name:pending.get(id).name, summary:'试玩未完成', issues:[error || '无法获取试玩报告'] });
     pending.delete(id);
   }
-  return { record, tested, failed, pending, checks };
+  return { record, tested, failed, pending, checks, conditions, trials, previous };
 }

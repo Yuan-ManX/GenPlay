@@ -10,7 +10,7 @@
  * - expose keyword search over the whole memory for recall_memory
  */
 import fs from 'node:fs';
-import { publicRuntime } from '../../shared/genplay.js';
+import { publicRuntime, toolLabel } from '../../shared/genplay.js';
 import path from 'node:path';
 
 const SAVE_DEBOUNCE_MS = 1200;
@@ -71,8 +71,9 @@ export class MemoryStore {
     const session = this._ensureSession(sessionId);
     session.creationPlan = structuredClone(plan);
     session.updatedAt = Date.now();
-    if (durable && this.persistPath) this.save();
-    else this._scheduleSave();
+    if (durable && this.persistPath) return this.save();
+    this._scheduleSave();
+    return true;
   }
 
   push(sessionId, entry) {
@@ -102,14 +103,13 @@ export class MemoryStore {
     const oldCount = s.messages.length - this.summarizeThreshold;
     const oldPart = s.messages.slice(0, oldCount);
     const keep = s.messages.slice(oldCount);
-    const intents = s.intents.slice(-8);
-    const topics = Array.from(new Set(intents.map((i) => i.name))).join(', ');
+    const topics = [...new Set(oldPart.flatMap(m => m.meta?.intent ? [toolLabel(m.meta.intent.name)] : []))].join('、');
     const preview = oldPart
       .filter((m) => m.role === 'user')
       .slice(-6)
       .map((m) => String(m.content || '').slice(0, 60))
       .join(' | ');
-    s.summary = `Session covered ${s.messages.length} turns. Topics: ${topics || 'conversation'}. Early requests: ${preview || '-'}.`;
+    s.summary = [topics,preview].filter(Boolean).join(' · ');
     s.messages = keep;
     s.summarizedCount = (s.summarizedCount || 0) + oldCount;
   }
@@ -124,7 +124,7 @@ export class MemoryStore {
 
   clear(sessionId) {
     this.sessions.delete(sessionId);
-    this._scheduleSave();
+    if (this.persistPath) this.save();
   }
 
   list() {
@@ -216,12 +216,14 @@ export class MemoryStore {
       }
     } catch (err) {
       // Corrupted or unreadable memory file should never block startup.
-      console.warn('[GenPlay memory] load skipped:', err.message);
+      console.warn('[GenPlay memory] load skipped');
     }
   }
 
   save() {
-    if (!this.persistPath) return;
+    if (!this.persistPath) return true;
+    clearTimeout(this._saveTimer);
+    this._saveTimer = null;
     try {
       const sessions = [];
       for (const [sessionId, s] of this.sessions.entries()) {
@@ -240,10 +242,12 @@ export class MemoryStore {
       fs.mkdirSync(dir, { recursive: true });
       const payload = JSON.stringify({ version: 1, savedAt: new Date().toISOString(), sessions });
       const tmp = `${this.persistPath}.tmp`;
-      fs.writeFileSync(tmp, payload, 'utf8');
+      fs.writeFileSync(tmp, payload, {encoding:'utf8',mode:0o600});
       fs.renameSync(tmp, this.persistPath);
+      return true;
     } catch (err) {
-      console.warn('[GenPlay memory] save failed:', err.message);
+      console.warn('[GenPlay memory] save failed');
+      return false;
     }
   }
 
