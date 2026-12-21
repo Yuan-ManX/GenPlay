@@ -16,7 +16,7 @@ function emit(event, payload) {
   const set = listeners.get(event);
   if (!set) return;
   for (const cb of set) {
-    try { cb(payload); } catch (err) { console.error('[GenPlay event]', event, err); }
+    try { cb(payload); } catch (err) { console.error('[GenPlay] 事件处理失败'); }
   }
 }
 

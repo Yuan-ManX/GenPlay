@@ -17,52 +17,44 @@ async function request(path, options = {}) {
  * SSE streaming chat. Opens a POST /chat/stream connection and parses the
  * Server-Sent Events stream, dispatching typed lifecycle callbacks as the
  * agent reasons (plan -> tool_start -> tool_end -> reply -> done).
- * Falls back to a plain JSON request if the stream is unavailable.
+ * Never replay a POST after an ambiguous disconnect. Tools may have run.
  */
-async function chatStream(message, sessionId, { onEvent } = {}) {
-  let res;
-  try {
-    res = await fetch(`${BASE}/chat/stream`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ message, sessionId }),
-    });
-  } catch (err) {
-    // Network failure: fall back to non-streaming chat.
-    if (onEvent) onEvent({ type: 'error', error: err.message });
-    return request('/chat', { method: 'POST', body: JSON.stringify({ message, sessionId }) });
-  }
-  if (!res.ok || !res.body) {
-    // Endpoint rejected: fall back to non-streaming chat.
-    return request('/chat', { method: 'POST', body: JSON.stringify({ message, sessionId }) });
-  }
+async function chatStream(message, sessionId, { onEvent, signal, selectedGameId, planId } = {}) {
+  const body = JSON.stringify({ message, sessionId, selectedGameId, planId });
+  const res = await fetch(`${BASE}/chat/stream`, {
+    method: 'POST', signal, body,
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+  });
+  if (res.status === 404 || res.status === 405) return request('/chat', { method: 'POST', body, signal });
+  if (!res.ok || !res.body) throw new Error(`请求失败 (${res.status})`);
 
   const reader = res.body.getReader();
-  const decoder = new TextDecoder('utf-8');
+  const decoder = new TextDecoder();
   let buffer = '';
-  let finalResult = null;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    // SSE frames are separated by \n\n
-    let idx;
-    while ((idx = buffer.indexOf('\n\n')) !== -1) {
-      const frame = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      const evt = _parseSseFrame(frame);
-      if (evt && onEvent) onEvent(evt);
-      if (evt?.type === 'result' && evt.data) finalResult = { ok: true, ...evt.data };
+  let finalResult;
+  const dispatch = frame => {
+    const evt = _parseSseFrame(frame);
+    if (!evt) return;
+    if (evt.type === 'error') throw new Error(evt.data.error || '创作中断');
+    if (evt.type === 'done') finalResult = evt.data.result;
+    if (evt.type === 'result') finalResult = evt.data;
+    onEvent?.(evt);
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop();
+      frames.forEach(dispatch);
+      if (done) break;
     }
+    if (buffer) dispatch(buffer);
+  } finally {
+    reader.releaseLock();
   }
-  // Flush any trailing frame
-  if (buffer) {
-    const evt = _parseSseFrame(buffer);
-    if (evt && onEvent) onEvent(evt);
-    if (evt?.type === 'result' && evt.data) finalResult = { ok: true, ...evt.data };
-  }
-  return finalResult || { ok: false, error: 'stream ended without result' };
+  if (!finalResult) throw new Error('连接中断，请检查作品状态后再继续');
+  return { ok: true, ...finalResult };
 }
 
 function _parseSseFrame(frame) {
@@ -96,6 +88,9 @@ export const api = {
   // ---------- Games CRUD ----------
   listGames: () => request('/games'),
   getGame: (id) => request(`/games/${id}`),
+  saveVariant: (game, key, amount) => request(`/games/${game.id}/variants`, {
+    method: 'POST', body: JSON.stringify({ key, updatedAt: game.updatedAt, amount }),
+  }),
   getGameStats: () => request('/games/stats'),
   createGame: (data) => request('/games', { method: 'POST', body: JSON.stringify(data) }),
   updateGame: (id, data) => request(`/games/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -219,7 +214,7 @@ export const api = {
 
   // ---------- Long-term memory ----------
   recallMemory: (query, scope = 'all', limit = 6) =>
-    request(`/chat/memory/recall?q=${encodeURIComponent(query || '')}&scope=${encodeURIComponent(scope)}&limit=${limit}`),
+    request('/chat/memory/recall', { method:'POST', body:JSON.stringify({q:query || '',scope,limit}) }),
 };
 
 export default api;
