@@ -3,6 +3,8 @@
  * Adds publish/community listing, asset library operations,
  * and multiplayer toggle endpoints to the CRUD + run.
  */
+import { variants, supportsTrial, trialSteps } from '../../web/src/gameplay/trials.js';
+import { runSavedGame } from '../../agent/tools/runGame.js';
 import { GameStore } from '../models/GameStore.js';
 import { SharedAssetLibrary } from '../../agent/templates/assetLibrary.js';
 
@@ -16,31 +18,31 @@ export class GameService {
   getById(id) { return this.store.getById(id); }
   list(filters = {}) { return this.store.list(filters); }
   stats() { return this.store.stats(); }
-  update(id, patch) { return this.store.update(id, patch); }
+  update(id, patch, expectedVersion) { return this.store.update(id, patch, expectedVersion); }
   remove(id) { return this.store.remove(id); }
 
+  async saveVariant(id, { key, updatedAt, amount = 30 } = {}) {
+    const source = await this.getById(id);
+    if (!source) throw Object.assign(new Error('原作不存在'), { status: 404 });
+    if (!updatedAt || source.updatedAt !== updatedAt) {
+      throw Object.assign(new Error('原作已更新，请重新打开一局三变'), { status: 409 });
+    }
+    if (!supportsTrial(source.genre) || !['low', 'high'].includes(key) || !trialSteps.includes(amount)) {
+      throw Object.assign(new Error('此方案无法保存'), { status: 400 });
+    }
+    // Recompute the single change on the server. Never accept a client-supplied patch.
+    const choice = variants(source, { low:amount, high:amount }).find(v => v.key === key);
+    return this.store.create({
+      ...structuredClone(source), status: 'draft', name: source.name + ' · ' + choice.title,
+      meta: { ...structuredClone(source.meta), trial: { sourceId: id, updatedAt, key, amount } },
+      config: structuredClone(choice.config),
+    });
+  }
+
   async run(id) {
-    const game = await this.store.getById(id);
-    if (!game) return { ok: false, error: 'Game not found' };
-    const issues = [];
-    if (!game.genre) issues.push('Missing genre');
-    if (!game.scripts) issues.push('Missing executable logic scripts');
-    if (game.genre === 'tower' && !game.config?.path?.points?.length) issues.push('Tower defense missing path points');
-    if (game.genre === 'deckbuilder' && !game.config?.cards?.length) issues.push('Deckbuilder missing card definitions');
-    if (game.genre === 'auto_battler' && !game.config?.units?.length) issues.push('Auto battler missing unit pool');
-    if (game.genre === 'visual_novel' && !game.config?.characters?.length) issues.push('Visual novel missing character roster');
-    const result = {
-      gameId: id,
-      status: issues.length ? 'warning' : 'ok',
-      durationMs: 12 + Math.floor(Math.random() * 40),
-      issues,
-      logs: [
-        `[boot] Launching game ${game.name}`,
-        `[run] Main loop ${issues.length ? 'warnings present' : 'running normally'}`,
-      ],
-    };
-    await this.store.update(id, { lastRun: result, runCount: (game.runCount || 0) + 1 });
-    return { ok: true, result };
+    const {ok,error,result,conflict} = await runSavedGame(this,id);
+    if (conflict) throw Object.assign(new Error(error), {status:409});
+    return {ok,error,result};
   }
 
   // ---- Publish / Community ----

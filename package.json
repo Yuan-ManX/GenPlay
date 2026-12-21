@@ -5,14 +5,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "setup": "npm --prefix web install && npm --prefix backend install",
+    "setup": "npm install && npm --prefix agent ci && npm --prefix web install && npm --prefix backend install",
     "backend": "npm --prefix backend start",
     "web": "npm --prefix web run dev",
     "dev": "concurrently -n backend,web -c magenta,cyan \"npm --prefix backend start\" \"npm --prefix web run dev\"",
-    "website": "npm --prefix website start"
+    "website": "npm --prefix website start",
+    "test": "npm --prefix agent test && node --test web/src/services/api.test.js web/src/i18n/locale.test.js",
+    "release:source": "python3 scripts/package_source.py"
   },
   "devDependencies": {
     "concurrently": "^9.0.1"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  }
 }

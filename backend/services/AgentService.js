@@ -10,10 +10,10 @@ import path from 'node:path';
 import config from '../config/index.js';
 
 export class AgentService {
-  constructor(gameService) {
+  constructor(gameService, {memory} = {}) {
     this.gameService = gameService;
     // Persist conversation memory so recall_memory survives process restarts.
-    this.memory = new MemoryStore(40, 30, {
+    this.memory = memory ?? new MemoryStore(40, 30, {
       persistPath: path.join(config.dataDir, 'agent-memory.json'),
     });
     this.agent = createAgent({
@@ -25,18 +25,11 @@ export class AgentService {
         model: config.llm.model || undefined,
       },
     });
-    this.sessions = new Map();
   }
 
-  async chat({ sessionId, message }) {
+  async chat({ sessionId, message, selectedGameId, planId }) {
     const sid = sessionId || this.newSession();
-    const result = await this.agent.handleMessage({ sessionId: sid, message });
-    this.sessions.set(sid, {
-      id: sid,
-      messages: this.agent.memory.get(sid),
-      currentGameId: result.currentGameId || null,
-      updatedAt: new Date().toISOString(),
-    });
+    const result = await this.agent.handleMessage({ sessionId: sid, message, selectedGameId, planId });
     return { ...result, sessionId: sid };
   }
 
@@ -45,15 +38,9 @@ export class AgentService {
    * onEvent callback so the SSE endpoint can push them to the frontend in
    * realtime (plan, tool_start, tool_end, reply, done).
    */
-  async chatStream({ sessionId, message, onEvent }) {
+  async chatStream({ sessionId, message, selectedGameId, onEvent, signal, planId }) {
     const sid = sessionId || this.newSession();
-    const result = await this.agent.handleMessage({ sessionId: sid, message, onEvent });
-    this.sessions.set(sid, {
-      id: sid,
-      messages: this.agent.memory.get(sid),
-      currentGameId: result.currentGameId || null,
-      updatedAt: new Date().toISOString(),
-    });
+    const result = await this.agent.handleMessage({ sessionId: sid, message, selectedGameId, onEvent, signal, planId });
     return { ...result, sessionId: sid };
   }
 
@@ -64,7 +51,7 @@ export class AgentService {
    */
   async runTool({ toolName, args = {}, sessionId }) {
     const sid = sessionId || this.newSession();
-    const raw = await this.agent.tools.invoke(toolName, args, { sessionId: sid });
+    const raw = await this.agent.runEditorTool(toolName, args, sid);
     const result = { sessionId: sid, tool: toolName, result: raw, editorActions: raw.editorActions || [] };
     // Broadcast tool outcome to any WebSocket subscriber of this session
     // so the studio reflects live changes without the client polling.
@@ -88,19 +75,23 @@ export class AgentService {
     // Enrich raw session entries with memory-backed metadata so the
     // frontend sidebar can render previews, intent counts, and timestamps
     // without a second round-trip per session.
-    return Array.from(this.sessions.values()).map((s) => {
-      const mem = this.agent.memory.getSession(s.id);
+    return this.memory.list().map(({sessionId:id}) => {
+      const mem = this.getSession(id);
       const messages = mem?.messages || [];
       const lastUser = [...messages].reverse().find((m) => m.role === 'user');
       const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
       const intents = mem?.intents || [];
+      const task = messages.findLast(m => m.meta?.creationPlan)?.meta.creationPlan;
       const distinctTools = Array.from(new Set(intents.map((i) => i.name)));
       return {
-        id: s.id,
+        id,
+        planProgress: task && !['completed','cancelled'].includes(task.status)
+          ? (task.gameName || '创作计划') + ' · 已完成 ' + task.steps.filter(s=>s.status==='done').length + '/' + task.steps.length
+          : undefined,
         messageCount: messages.length,
-        currentGameId: s.currentGameId || null,
-        updatedAt: s.updatedAt,
-        createdAt: mem?.createdAt || s.updatedAt,
+        currentGameId: mem.currentGameId,
+        updatedAt: mem.updatedAt,
+        createdAt: mem.createdAt || mem.updatedAt,
         summary: mem?.summary || '',
         intents: distinctTools,
         lastUserPreview: lastUser?.content?.slice(0, 80) || '',
@@ -110,20 +101,23 @@ export class AgentService {
   }
 
   getSession(id) {
-    const s = this.sessions.get(id);
-    if (!s) return null;
-    const mem = this.agent.memory.getSession(id);
-    return {
-      ...mem,
-      id,
-      currentGameId: s.currentGameId || null,
-      updatedAt: s.updatedAt,
-    };
+    const mem = this.memory.getSession(id);
+    if (!mem.createdAt) return null;
+    const task = this.memory.getPlan(id);
+    let currentGameId = this.agent.detectFocusGameId(mem) || task?.gameId || null;
+    // A process may have stopped between two actions, before the assistant
+    // reply was recorded. Show the newer checkpoint without replaying it.
+    const last = mem.messages.findLast(m => m.meta?.creationPlan);
+    if (task && last?.meta.creationPlan.revision !== task.revision) {
+      currentGameId = task.gameId || currentGameId;
+      const {version,...creationPlan} = task;
+      mem.messages.push({role:'assistant',content:'已找回创作进度，请核对当前作品。',meta:{creationPlan}});
+    }
+    return {...mem,id,currentGameId,updatedAt:new Date(mem.updatedAt).toISOString()};
   }
 
   reset(sessionId) {
     this.agent.reset(sessionId);
-    this.sessions.delete(sessionId);
   }
 
   listTools() {

@@ -1,9 +1,10 @@
+import { runtime } from '../shared/genplay.js';
 import express from 'express';
 import cors from 'cors';
 import http from 'node:http';
 import config from './config/index.js';
 import { requestLogger } from './middlewares/logger.js';
-import { authGuard } from './middlewares/auth.js';
+import { authGuard, accessStatus } from './middlewares/auth.js';
 import { errorHandler, notFound } from './middlewares/validate.js';
 import { GameService } from './services/GameService.js';
 import { AgentService } from './services/AgentService.js';
@@ -21,6 +22,13 @@ const app = express();
 const server = http.createServer(app);
 
 // Global middlewares
+app.disable('x-powered-by');
+app.use('/api',(_req,res,next)=>{
+  res.set('Cache-Control','no-store');
+  res.set('Referrer-Policy','no-referrer');
+  res.set('X-Content-Type-Options','nosniff');
+  next();
+});
 app.use(cors({ origin: config.frontendOrigin, credentials: true }));
 app.use(express.json({ limit: '4mb' }));
 app.use(requestLogger);
@@ -68,7 +76,8 @@ app.get('/api/meta', authGuard, async (_req, res) => {
   res.json({
     ok: true,
     stats,
-    llm: { mode: config.llm.apiKey ? 'online' : 'fallback', model: config.llm.model },
+    agentRuntime: agentService.agent.provider.enabled ? runtime.online : runtime.local,
+    llm: { mode: config.llm.apiKey ? 'online' : 'fallback', model: config.llm.apiKey ? config.llm.model : null },
     tools: agentService.listTools().length,
     features: {
       community: true,
@@ -88,7 +97,10 @@ const clients = new Map();
 let wsEnabled = false;
 try {
   const { WebSocketServer } = await import('ws');
-  const wss = new WebSocketServer({ server, path: '/api/ws' });
+  const wss = new WebSocketServer({
+    server, path: '/api/ws', maxPayload: 16384,
+    verifyClient: ({req}) => accessStatus(req.headers) === 0,
+  });
   wss.on('connection', (ws, req) => {
     const clientId = 'cli_' + Math.random().toString(36).slice(2, 10);
     const subs = new Set(['global']);
@@ -127,11 +139,14 @@ agentService.broadcast = broadcast;
 app.use(notFound);
 app.use(errorHandler);
 
-server.listen(config.port, () => {
+const host = process.env.GENPLAY_HOST || '127.0.0.1';
+if (!['127.0.0.1','localhost','::1'].includes(host) && !process.env.API_KEY?.trim()) {
+  throw new Error('非本机监听需要配置服务访问凭证。');
+}
+server.listen(config.port, host, () => {
   const toolsCount = agentService.agent.tools?.describe()?.length || 0;
   console.log('\n  GenPlay Backend running at:  http://localhost:' + config.port + '\n');
-  console.log('  Frontend origin: ' + config.frontendOrigin);
-  console.log('  LLM mode:      ' + (config.llm.apiKey ? config.llm.model + ' (online)' : 'fallback (no API key, rule-based)'));
+  console.log('  GenPlay Agent: ' + (agentService.agent.provider.enabled ? 'online' : 'local'));
   console.log('  Agent tools:   ' + toolsCount + ' registered');
   console.log('  WebSocket:     ' + (wsEnabled ? 'wss on /api/ws' : 'unavailable (install ws package to enable)'));
   console.log('  Health check:  http://localhost:' + config.port + '/api/health');
