@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 import { createGameTool } from './createGame.js';
 import { editGameTool } from './editGame.js';
 import { runGameTool } from './runGame.js';
@@ -37,6 +38,8 @@ import { editConfigFieldTool } from './editConfigField.js';
 import { editScriptTool } from './editScript.js';
 import { manageNpcTool } from './manageNpc.js';
 import { manageAssetTool } from './manageAsset.js';
+import { weaveWorldTool } from './weaveWorld.js';
+import { compareFeelTool } from './compareFeel.js';
 import { playTestTool } from './playTest.js';
 import { aiSuggestTool } from './aiSuggest.js';
 import { manageAchievementsTool } from './manageAchievements.js';
@@ -126,6 +129,8 @@ export class ToolRegistry {
     this.register(manageNpcTool(this.services));
     this.register(manageAssetTool(this.services));
     this.register(playTestTool(this.services));
+    this.register(weaveWorldTool(this.services));
+    this.register(compareFeelTool(this.services));
     this.register(aiSuggestTool(this.services));
     this.register(manageAchievementsTool(this.services));
     this.register(manageScenesTool(this.services));
@@ -191,13 +196,13 @@ export class ToolRegistry {
     const tool = this.tools.get(fixed.name);
     if (!tool) return { ok: false, error: `Unknown tool: ${name}` };
     try {
-      const raw = await tool.execute({ ...context, ...fixed.args });
+      const raw = await tool.execute({ ...fixed.args, ...context });
       if (!raw || typeof raw !== 'object') return { ok: false, error: 'Tool returned invalid shape' };
       if (raw.ok === undefined) raw.ok = true;
       if (fixed.repairs.length) raw.toolRepairs = fixed.repairs;
       return raw;
     } catch (err) {
-      return { ok: false, error: err.message || String(err) };
+      return { ok: false, error: publicError(err) };
     }
   }
 

@@ -14,7 +14,10 @@ export function editConfigFieldTool({ gameService }) {
       properties: {
         gameId: { type: 'string', description: 'Target game id' },
         path: { type: 'string', description: 'Dotted config path, e.g. player.speed' },
-        value: { description: 'New value. Omit to read-only.' },
+        value: {
+          anyOf: ['string', 'number', 'boolean', 'object', 'null'].map(type => ({ type })).concat({ type: 'array', items: {} }),
+          description: 'New value. Omit to read-only.',
+        },
       },
       required: ['gameId', 'path'],
     },
@@ -23,6 +26,9 @@ export function editConfigFieldTool({ gameService }) {
       if (!gameId) return { ok: false, error: 'gameId is required' };
       if (!path || typeof path !== 'string') return { ok: false, error: 'path is required' };
 
+      if (path.split('.').some(key => !key || ['__proto__', 'constructor', 'prototype'].includes(key))) {
+        return { ok: false, error: 'Invalid config path' };
+      }
       const game = await gameService.getById(gameId);
       if (!game) return { ok: false, error: `Game not found: ${gameId}` };
 

@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 /**
  * dispatch_crew - multi-agent specialist team tool.
  * Spins up the GenPlay SpecialistCrew (NarrativeArchitect, VisualDirector,
@@ -88,7 +89,7 @@ export function dispatchCrewTool({ gameService, provider, assetLibrary } = {}) {
           editorActions.push({ type: 'studio:select-game', payload: { gameId: targetGame.id, name: targetGame.name, genre: pickedGenre } });
           editorActions.push({ type: 'sidebar:refresh-list', payload: { reason: 'crew-create' } });
         } catch (e) {
-          applied.push({ step: 'create_game', error: e.message });
+          applied.push({ step: 'create_game', error: publicError(e) });
         }
         if (targetGame && blueprint.visual?.themeKey) {
           try {
@@ -96,7 +97,7 @@ export function dispatchCrewTool({ gameService, provider, assetLibrary } = {}) {
             applied.push({ step: 'apply_theme', themeKey: blueprint.visual.themeKey });
             editorActions.push({ type: 'studio:set-theme', gameId: targetGame.id, payload: { theme: blueprint.visual.themeKey, palette: blueprint.visual.palette } });
           } catch (e) {
-            applied.push({ step: 'apply_theme', error: e.message });
+            applied.push({ step: 'apply_theme', error: publicError(e) });
           }
         }
         if (targetGame && blueprint.narrative?.scenarioKey) {
@@ -105,7 +106,7 @@ export function dispatchCrewTool({ gameService, provider, assetLibrary } = {}) {
             applied.push({ step: 'apply_scenario', scenarioKey: blueprint.narrative.scenarioKey });
             editorActions.push({ type: 'studio:set-scenario', gameId: targetGame.id, payload: { scenario: blueprint.narrative.scenarioKey } });
           } catch (e) {
-            applied.push({ step: 'apply_scenario', error: e.message });
+            applied.push({ step: 'apply_scenario', error: publicError(e) });
           }
         }
         const okCount = applied.filter((s) => !s.error).length;

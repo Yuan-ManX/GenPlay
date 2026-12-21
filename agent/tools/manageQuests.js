@@ -21,7 +21,7 @@ export function manageQuestsTool({ gameService }) {
         desc: { type: 'string' },
         status: { type: 'string', description: `one of: ${STATUS.join(', ')}` },
         objectives: { type: 'array', items: { type: 'string' }, description: 'objective text list' },
-        rewards: { type: 'array', description: 'e.g. [{ type: "coin", amount: 100 }]' },
+        rewards: { type: 'array', items: { type: 'object' }, description: 'e.g. [{ type: "coin", amount: 100 }]' },
       },
       required: ['gameId', 'action'],
     },

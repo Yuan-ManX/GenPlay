@@ -15,7 +15,8 @@ export function deleteGameTool({ gameService }) {
         confirm: { type: 'boolean', description: 'Safety confirm flag (Agent sets to true after intent confirmed)' },
       },
     },
-    async execute({ gameId, sessionId }) {
+    async execute({ gameId, confirm }) {
+      if (confirm !== true) return { ok: false, error: '删除不可撤销，请明确确认删除游戏及目标 ID' };
       if (!gameId) return { ok: false, error: 'gameId required' };
       const existed = await gameService.remove(gameId);
       if (!existed) return { ok: false, error: 'Game not found', summary: '游戏不存在或已被删除' };

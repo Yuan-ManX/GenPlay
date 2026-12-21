@@ -31,7 +31,7 @@ export function publishGameTool({ gameService }) {
       const pub = await gameService.publish(gameId, {
         title: game.name,
         description: game.description,
-        author: game.owner || 'Anonymous',
+        author: 'Anonymous',
       });
       if (!pub || !pub.shareCode) {
         return { ok: false, error: '发布失败：无法写入社区索引' };

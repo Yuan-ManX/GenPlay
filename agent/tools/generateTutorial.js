@@ -154,10 +154,11 @@ export function generateTutorialTool({ gameService, provider }) {
         createdAt: Date.now(),
       };
 
-      await gameService.update(gameId, { tutorial });
+      const updated = await gameService.update(gameId, { tutorial });
 
       return {
         ok: true,
+        game: updated,
         tutorial,
         summary: `已生成 ${stepList.length} 步${tutorialStyle === 'minimal' ? '极简' : tutorialStyle === 'contextual' ? '情境' : '引导'}式教程${llmEnhanced ? '，AI 文案优化' : ''}`,
         editorActions: [{ type: 'studio:show-tutorial', gameId, payload: { tutorial } }],

@@ -1,0 +1,71 @@
+import {publicError} from '../../shared/errors.js';
+import { Worker } from 'node:worker_threads';
+
+export function simulate(workerData) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(workerData.compare ? './trialWorker.js' : './playTestWorker.js', import.meta.url), {
+      workerData, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 64 },
+    });
+    const timer = setTimeout(() => {
+      reject(new Error('试玩超时，请检查关卡规模或引擎循环'));
+      worker.terminate();
+    }, 3000);
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', () => {
+      clearTimeout(timer);
+      reject(new Error('试玩引擎未返回结果'));
+    });
+  });
+}
+
+export async function checkGameplay(game, duration = 10, seed = 42) {
+  if (!Number.isFinite(duration) || duration < 1 || duration > 30) {
+    throw new Error('试玩时长应在 1 至 30 秒之间');
+  }
+  const report = await simulate({ genre: game.genre, config: game.config || {}, duration, seed: seed >>> 0 });
+  report.status = { running: '仍在运行', over: '已结束', won: '已通关', invalid: '数值异常' }[report.outcome];
+  return report;
+}
+
+export function playTestTool({ gameService }) {
+  return {
+    name: 'play_test',
+    description: 'Run a headless gameplay simulation and report events, score, duration and potential issues. No LLM required.',
+    parameters: {
+      type: 'object',
+      properties: {
+        gameId: { type: 'string' },
+        duration: { type: 'number', minimum: 1, maximum: 30, description: 'Simulated seconds (default 10)' },
+        seed: { type: 'number', description: 'RNG seed for determinism' },
+      },
+      required: ['gameId'],
+    },
+    async execute({ gameId, duration = 10, seed, sessionId }) {
+      if (!gameService) return { ok: false, error: 'Game service not ready' };
+      if (!gameId) return { ok: false, error: 'gameId is required' };
+
+      const game = await gameService.getById(gameId);
+      if (!game) return { ok: false, error: `Game not found: ${gameId}` };
+
+      return testSnapshot(game,duration,seed,gameId);
+    },
+  };
+}
+
+// Reuse the exact configuration captured by a run, even during editor updates.
+export async function testSnapshot(game, duration, seed, gameId = game.id) {
+  let report;
+  try {
+    report = await checkGameplay(game, duration, seed);
+  } catch (err) {
+    return { ok: false, error: publicError(err) };
+  }
+  const { frames, score, issues, outcome, status } = report;
+  return {
+    ok: outcome !== 'invalid', gameId, ...report,
+    summary: `引擎试玩 ${frames} 帧，${status}，得分 ${score}，发现 ${issues.length} 项问题` +
+      (report.voyage ? `。航路试演 ${report.voyage.filter(v=>v.reached).length}/${report.voyage.length} 次按预期归港` : ''),
+    editorActions: [{ type: 'studio:show-playtest', gameId, payload: report }],
+  };
+}
