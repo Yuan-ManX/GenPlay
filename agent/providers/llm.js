@@ -17,8 +17,8 @@ import { modelSettings } from './modelSettings.js';
 export class LLMProvider {
   constructor(config = {}) {
     const settings = modelSettings();
-    this.apiKey = config.apiKey ?? settings.apiKey;
-    this.baseURL = config.baseURL || settings.baseURL;
+    this.baseURL = (config.baseURL || settings.baseURL).replace(/\/+$/, '');
+    this.apiKey = config.apiKey ?? (this.baseURL === settings.baseURL ? settings.apiKey : '');
     this.model = config.model || settings.model;
     this.maxRetries = config.maxRetries ?? 2;
     this.requestTimeoutMs = config.requestTimeoutMs ?? 30000;
@@ -486,17 +486,27 @@ export class LLMProvider {
     }
   }
 
+  validateEndpoint() {
+    const endpoint = new URL(this.baseURL);
+    const local = ['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname);
+    if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+        !(endpoint.protocol === 'https:' || (local && endpoint.protocol === 'http:'))) {
+      throw new Error('请使用不含凭证的安全模型地址。');
+    }
+  }
+
   /**
    * Single non-streaming JSON request with timeout. Returns the parsed
    * response body so both _request (text) and _functionCall (tool_calls)
    * can share transport + auth + timeout logic.
    */
   async _rawJson(payload) {
+    this.validateEndpoint();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     try {
       const res = await fetch(`${this.baseURL}/chat/completions`, {
-        method: 'POST',
+        method: 'POST', redirect:'error',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.apiKey}`,
@@ -504,7 +514,7 @@ export class LLMProvider {
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
-      if (!res.ok) throw new Error(`LLM HTTP ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw new Error(`模型请求失败 (${res.status})`);
       return await res.json();
     } finally {
       clearTimeout(timer);
@@ -517,11 +527,12 @@ export class LLMProvider {
    * Used by chatStream() so the frontend can render tokens live.
    */
   async _rawStream(payload, onToken, signal) {
+    this.validateEndpoint();
     const timeout = AbortSignal.timeout(this.requestTimeoutMs);
     const requestSignal = signal ? AbortSignal.any([signal,timeout]) : timeout;
     requestSignal.throwIfAborted();
     const response = await fetch(`${this.baseURL}/chat/completions`, {
-      method: 'POST',
+      method: 'POST', redirect:'error',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',

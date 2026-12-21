@@ -135,7 +135,7 @@ export async function buildPlayableHtml(game) {
       readFile(path.join(GAMEPLAY_DIR, 'progress.js'), 'utf8'),
     ]);
   } catch (err) {
-    return { ok: false, error: `Gameplay sources unavailable: ${err.message}` };
+    return { ok: false, error: '无法读取玩法资源。' };
   }
 
   const helpers = [
