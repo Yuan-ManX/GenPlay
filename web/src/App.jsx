@@ -1,12 +1,15 @@
 import { useState, useEffect } from 'react';
 import { api } from './services/api.js';
 import events from './services/events.js';
-import Sidebar from './components/Sidebar.jsx';
+import CreatorHome from './components/CreatorHome.jsx';
+import Topbar from './components/Topbar.jsx';
 import ChatPanel from './components/ChatPanel.jsx';
 import StudioPanel from './components/StudioPanel.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
+import TrialStudio from './components/TrialStudio.jsx';
 import PlayShare from './components/PlayShare.jsx';
 import './styles/global.css';
+import './styles/studio.css';
 
 // Parse "#/play/gp_xxx" share links into a share code.
 function readShareRoute() {
@@ -15,17 +18,37 @@ function readShareRoute() {
 }
 
 export default function App() {
+  const [page,setPage] = useState('home');
+  const [request,setRequest] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [narrow,setNarrow] = useState(()=>matchMedia('(max-width: 850px)').matches);
+  useEffect(()=>{
+    const media=matchMedia('(max-width: 850px)');
+    const change=()=>setNarrow(media.matches);
+    media.addEventListener('change',change);
+    return ()=>media.removeEventListener('change',change);
+  },[]);
   const [layout, setLayout] = useState('split'); // 'chat' | 'studio' | 'split'
   const [sessionId, setSessionId] = useState(null);
   const [selectedGameId, setSelectedGameId] = useState(null);
   const [games, setGames] = useState([]);
+  const [trial, setTrial] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shareCode, setShareCode] = useState(readShareRoute);
 
   // Hash routing: share links render the standalone play page instead of
   // the studio; clearing the hash returns to the studio without a reload.
   useEffect(() => {
-    const onHash = () => setShareCode(readShareRoute());
+    const onHash = () => {
+      const code = readShareRoute();
+      if (code) {
+        setRequest(null);
+        setBusy(false);
+        setTrial(null);
+        setPaletteOpen(false);
+      }
+      setShareCode(code);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -40,17 +63,40 @@ export default function App() {
       const data = await api.listGames();
       setGames(data.games || []);
     } catch (err) {
-      console.error('加载游戏失败', err);
+      console.error('加载游戏失败');
     }
   };
 
-  useEffect(() => {
+  const view = narrow && layout==='split' ? (selectedGameId?'studio':'chat') : layout;
+  function launch(input) {
+    if (busy) return;
+    setRequest(input);
+    setSessionId(input.sid || null);
+    setSelectedGameId(null);
+    setPage('work');
+    setLayout(input.manual && narrow ? 'studio' : 'split');
+  }
+  function openGame(id) {
+    if (!id || busy) return;
+    if (id !== selectedGameId) {
+      setRequest({});
+      setSessionId(null);
+    }
+    setSelectedGameId(id);
+    setPage('work');
+    setLayout('split');
     refreshGames();
-  }, []);
+  }
+  function go(next) {
+    if(next==='work' && !request) setRequest(sessionId ? {sid:sessionId} : {});
+    setPage(next);
+  }
+  useEffect(() => { refreshGames(); }, []);
 
   // Cross-component side-effects: Agent -> Sidebar/Studio live sync
   useEffect(() => {
     const offs = [];
+    offs.push(events.on('studio:trial', setTrial));
     offs.push(events.on('sidebar:refresh-list', () => refreshGames()));
     offs.push(events.on('studio:select-game', ({ gameId }) => {
       if (!gameId) return;
@@ -70,13 +116,17 @@ export default function App() {
   // Ctrl+Z to undo, Ctrl+Y or Ctrl+Shift+Z to redo.
   useEffect(() => {
     const handler = (e) => {
+      if (shareCode || trial || document.querySelector('dialog[open]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (page!=='work') go('work');
         setPaletteOpen((v) => !v);
       }
+      if(page!=='work') return;
       // Ctrl+Enter: trigger run game via events bus.
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
+        if (view === 'chat') setLayout('split');
         events.emit('studio:open-tab', { tab: 'preview' });
       }
       // Ctrl+S: save current game (prevent browser save dialog).
@@ -102,48 +152,36 @@ export default function App() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [page, request, sessionId, view, shareCode, trial]);
 
   return (
-    <div className="app">
+    <div className={shareCode?'app':'app gp-app'}>
       {shareCode ? (
         <PlayShare shareCode={shareCode} onExit={exitShare} />
       ) : (
         <>
-          <Sidebar
-            layout={layout}
-            onLayoutChange={setLayout}
-            games={games}
-            selectedGameId={selectedGameId}
-            onSelectGame={(id) => {
-              setSelectedGameId(id);
-              setLayout((l) => (l === 'chat' ? 'split' : l));
-            }}
-            onRefreshGames={refreshGames}
-          />
-          <main className={`main layout-${layout}`}>
-            {(layout === 'chat' || layout === 'split') && (
-              <section className="col col-chat warm">
-                <ChatPanel
-                  sessionId={sessionId}
-                  onSessionChange={setSessionId}
-                  onGamesChanged={refreshGames}
-                  selectedGameId={selectedGameId}
-                  onSelectGame={setSelectedGameId}
-                />
+          <Topbar page={page} go={go} layout={view} setLayout={setLayout} busy={busy}
+            openCommands={()=>setPaletteOpen(true)} launch={launch} sessionId={sessionId}
+            reset={()=>{setSessionId(null);setRequest({});}}/>
+          <CreatorHome page={page} launch={launch} busy={busy}
+            openGame={openGame} refreshGames={refreshGames}/>
+          {(request || selectedGameId || page==='work') && (
+            <main className={`main layout-${view}`} hidden={page!=='work'}>
+              <section className="col col-chat" hidden={view==='studio'}>
+                <ChatPanel request={request} onBusy={setBusy} sessionId={sessionId}
+                  onSessionChange={setSessionId} onGamesChanged={refreshGames}
+                  selectedGameId={selectedGameId} onSelectGame={setSelectedGameId}/>
               </section>
-            )}
-            {(layout === 'studio' || layout === 'split') && (
-              <section className="col col-studio cool">
-                <StudioPanel
-                  gameId={selectedGameId}
-                  onGamesChange={refreshGames}
-                  onSelectGame={setSelectedGameId}
-                  sessionId={sessionId}
-                />
+              <section className="col col-studio" hidden={view==='chat'}>
+                <StudioPanel library={games} trialOpen={!!trial||page!=='work'||view==='chat'||paletteOpen}
+                  gameId={selectedGameId} onGamesChange={refreshGames}
+                  onSelectGame={setSelectedGameId} sessionId={sessionId}/>
               </section>
-            )}
-          </main>
+            </main>
+          )}
+          {trial && <TrialStudio request={trial} sessionId={sessionId} onSession={setSessionId}
+            onOpen={gameId => { setTrial(null); events.emit('studio:select-game',{gameId}); }}
+            onClose={() => setTrial(null)} onSaved={refreshGames} />}
           <CommandPalette
             open={paletteOpen}
             onClose={() => setPaletteOpen(false)}

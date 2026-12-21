@@ -1,7 +1,12 @@
+import { useI18n } from '../i18n/Language.jsx';
+import { runtimeLabel, toolLabel } from '../../../shared/genplay.js';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api } from '../services/api.js';
+import { supportsTrial } from '../gameplay/trials.js';
 import events from '../services/events.js';
-import SessionHistory from './SessionHistory.jsx';
+import PlayEvidence from './PlayEvidence.jsx';
+import CreationPlan from './CreationPlan.jsx';
+import {Icon,Mark} from './Icons.jsx';
 
 // Follow-up suggestions based on last tool triggered
 const SUGGESTION_MAP = {
@@ -106,7 +111,7 @@ const SUGGESTION_MAP = {
     { label: '🚀 准备发布', message: '发布上线' },
   ],
   explore_community: [
-    { label: '🚀 复刻热门', message: '创建一个roguelike游戏' },
+    { label: '🚀 创建地牢', message: '创建一个roguelike游戏' },
     { label: '💡 生成灵感', message: '给我5个游戏创意' },
   ],
   install_snippet: [
@@ -124,7 +129,7 @@ const SUGGESTION_MAP = {
   remix_game: [
     { label: '🎨 换主题', message: '应用赛博朋克主题' },
     { label: '⚡ 一键优化', message: '快速迭代优化平衡性' },
-    { label: '🏃 试玩复刻', message: '运行游戏' },
+    { label: '🏃 试玩分支', message: '运行游戏' },
   ],
   edit_config_field: [
     { label: '🏃 试玩数值', message: '运行游戏' },
@@ -229,34 +234,40 @@ const SUGGESTION_MAP = {
 };
 
 // Inspiration prompt gallery for empty state
-const INSPIRATIONS = [
-  { icon: '🚀', title: '星际远征', hint: '太空射击，生存关卡', prompt: '创建一个叫星际远征的射击游戏' },
-  { icon: '🦘', title: '跳跃冒险', hint: '平台跳跃，收集宝箱', prompt: '创建一个叫跳跃冒险的平台跳跃游戏' },
-  { icon: '⚔️', title: '黎明之剑', hint: 'RPG回合制，剧情驱动', prompt: '创建一个叫黎明之剑的RPG回合制游戏' },
-  { icon: '🧩', title: '星辰谜境', hint: '解谜挑战，神秘机关', prompt: '创建一个叫星辰谜境的解谜游戏' },
-  { icon: '🏎️', title: '霓虹狂飙', hint: '赛车竞速，赛博都市', prompt: '创建一个叫霓虹狂飙的赛车游戏' },
-  { icon: '🃏', title: '命运之牌', hint: '卡牌构筑，roguelike', prompt: '创建一个叫命运之牌的roguelike游戏' },
-  { icon: '🤖', title: '机甲战线', hint: '自动战斗，编队策略', prompt: '创建一个叫机甲战线的auto_battler游戏' },
-  { icon: '🏖️', title: '桃源小镇', hint: '沙盒模拟，自由建造', prompt: '创建一个叫桃源小镇的sandbox游戏' },
-];
-
-export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, selectedGameId, onSelectGame }) {
+export default function ChatPanel({ request, onBusy, sessionId, onSessionChange, onGamesChanged, selectedGameId, onSelectGame }) {
+  const tr = useI18n();
   const [messages, setMessages] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [streamTrace, setStreamTrace] = useState([]); // streaming tool log lines
   const [plan, setPlan] = useState(null); // compound plan card (tool list)
+  const [livePlan,setLivePlan] = useState(null);
+  const latestPlan = messages.findLastIndex(m=>m.meta?.creationPlan);
   const [crewBlueprint, setCrewBlueprint] = useState(null); // dispatch_crew blueprint
   const [crewSpecialists, setCrewSpecialists] = useState(null); // specialist breakdown
   const [remixInfo, setRemixInfo] = useState(null); // remix_game source info
   const scrollRef = useRef(null);
+  const activeRequest = useRef(null);
+  useEffect(() => {
+    // Release the request on a real unmount, including navigation to a share page.
+    const anchor = scrollRef.current;
+    return () => queueMicrotask(()=>{if(!anchor?.isConnected) activeRequest.current?.abort();});
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      const box = scrollRef.current;
+      box.scrollTop = box.scrollHeight;
+      if (messages.at(-1)?.meta?.creationPlan && !loading) {
+        const controls = box.querySelector('.gp-plan-actions');
+        if (controls) {
+          const offset = controls.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+          box.scrollTop += offset + 32;
+        }
+      }
     }
-  }, [messages, suggestions, streamTrace, plan, crewBlueprint]);
+  }, [messages, suggestions, streamTrace, plan, crewBlueprint, livePlan, loading]);
 
   // Allow other components (e.g. StudioPanel AI-suggest chips) to send a
   // message into the chat by emitting 'chat:send'.
@@ -276,14 +287,17 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
     return text;
   };
 
-  const send = async (rawText) => {
+  const send = async (rawText, planId, display = rawText) => {
     const text = buildMessageFor(rawText);
-    if (!text || loading) return;
-    setMessages((m) => [...m, { role: 'user', content: rawText }]);
+    if (!text.trim() || activeRequest.current) return;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setMessages((m) => [...m, { role: 'user', content: display }]);
     setInput('');
     setSuggestions([]);
     setStreamTrace([]);
     setPlan(null);
+    setLivePlan(null);
     setCrewBlueprint(null);
     setCrewSpecialists(null);
     setRemixInfo(null);
@@ -294,15 +308,20 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
 
     try {
       const res = await api.chatStream(text, sessionId, {
+        signal: controller.signal, selectedGameId, planId,
         onEvent: (evt) => {
           const { type, data } = evt;
-          if (type === 'plan' && data?.tools?.length) {
+          if (type === 'hello' && data?.sessionId && !sessionId) {
+            onSessionChange(data.sessionId);
+          } else if (type === 'creation_plan' && data?.plan) {
+            setLivePlan(data.plan);
+          } else if (type === 'plan' && data?.tools?.length) {
             setPlan({ tools: data.tools });
           } else if (type === 'tool_start' && data?.tool) {
             const i = traceIdx++;
             setStreamTrace((prev) => [...prev, {
               idx: i, tool: data.tool, ok: null, status: 'run',
-              message: data.args ? `${data.tool} · ${_shortArgs(data.args)}` : `执行 ${data.tool}`,
+              message: data.args ? _shortArgs(data.args) : '',
             }]);
           } else if (type === 'tool_end' && data?.tool) {
             setStreamTrace((prev) => {
@@ -334,42 +353,29 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
               }
               return [...prev, { role: 'assistant', content: data.reply, _streaming: false }];
             });
-          } else if (type === 'done' && data?.result) {
-            // Dispatch editor actions surfaced in the final result early.
-            dispatchEditorActions(data.result.editorActions || [], data.result.currentGameId, onSelectGame, onGamesChanged);
-            // Stash crew blueprint / remix metadata for rich rendering.
-            if (data.result.blueprint) setCrewBlueprint(data.result.blueprint);
-            if (data.result.specialists) setCrewSpecialists(data.result.specialists);
-            if (data.result.remixOf) setRemixInfo({ remixOf: data.result.remixOf, sourceTitle: data.result.remixSourceTitle });
-            // ai_suggest suggestions: render as clickable follow-up chips.
-            if (data.result.suggestions?.length) {
-              setSuggestions(data.result.suggestions.slice(0, 6).map((s) => ({
-                label: `${_suggestIcon(s.category)} ${s.text.slice(0, 18)}${s.text.length > 18 ? '…' : ''}`,
-                message: s.followUp,
-              })));
-            }
-            // play_test report: emit an event the studio can consume for the
-            // playtest panel.
-            if (data.result.playtest) {
-              events.emit('studio:playtest', { gameId: data.result.currentGameId, report: data.result.playtest });
-            }
           }
         },
       });
 
       if (!sessionId && res.sessionId) onSessionChange(res.sessionId);
 
-      // Dispatch editor actions (in case the 'done' event didn't carry them).
-      dispatchEditorActions(res.editorActions || [], res.currentGameId, onSelectGame, onGamesChanged);
-
-      const nextSuggestions = buildSuggestions(res.toolResults || []);
-      setSuggestions(nextSuggestions);
+      // Both done and result may contain the same actions. Apply them exactly once.
+      dispatchEditorActions(res.editorActions || [], res.currentGameId, onSelectGame);
+      if (res.blueprint) setCrewBlueprint(res.blueprint);
+      if (res.specialists) setCrewSpecialists(res.specialists);
+      if (res.remixOf) setRemixInfo({ remixOf: res.remixOf, sourceTitle: res.remixSourceTitle });
+      if (res.creationPlan) {
+        setSuggestions(res.creationPlan.status === 'completed'
+          ? [{label:'回顾上次创作',message:'回顾上次创作'}] : []);
+      } else setSuggestions(res.suggestions?.length ? res.suggestions.slice(0, 6).map(s => ({
+        label: `${_suggestIcon(s.category)} ${s.text.slice(0, 18)}`, message: s.followUp,
+      })) : buildSuggestions(res.toolResults || []));
 
       // Ensure the assistant message is present (covers fallback + no 'reply' event).
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         const meta = {
-          intent: res.intent,
+          intent: res.intent, runtime: res.runtime, checks:res.checks, creationPlan:res.creationPlan,
           toolTrace: res.toolResults?.map?.((t) => ({ tool: t.tool, ok: t.result.ok })),
           currentGameId: res.currentGameId,
         };
@@ -381,8 +387,17 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
         }
         return [...prev, { role: 'assistant', content: res.reply || '', meta }];
       });
-      if (onGamesChanged && res.intent?.name && res.intent.name !== 'chat') onGamesChanged();
+      if (res.intent?.name !== 'chat' && !res.editorActions?.some(a =>
+        ['sidebar:refresh-list', 'studio:refresh-game', 'studio:select-game'].includes(a.type))) onGamesChanged?.();
     } catch (err) {
+      if (controller.signal.aborted) {
+        setSuggestions([{label:"查看计划",message:"查看计划"}]);
+        onGamesChanged?.();
+        setMessages(prev => [...(prev.at(-1)?._streaming ? prev.slice(0, -1) : prev),
+          { role: 'assistant', content: tr("已停止等待。已执行的操作会保留，请检查作品状态。") }]);
+        setStreamTrace([]);
+        return;
+      }
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last?._streaming) return [...prev.slice(0, -1), { role: 'assistant', content: `⚠️ ${err.message}` }];
@@ -390,18 +405,21 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
       });
       setStreamTrace([{ idx: 0, tool: 'error', ok: false, status: 'bad', message: err.message }]);
     } finally {
+      activeRequest.current = null;
       setLoading(false);
       setPlan(null);
-      setTimeout(() => setStreamTrace([]), 6000);
+      setLivePlan(null);
+
     }
   };
 
   // Load a past session from the history sidebar: fetch full message list
   // and restore it into the chat view so the user can continue the thread.
   const loadSession = useCallback(async (sid) => {
-    if (!sid) return;
+    if (!sid || activeRequest.current) return;
     try {
       const data = await api.getSession(sid);
+      if (handled.current?.sid !== sid || activeRequest.current) return;
       if (data?.ok && data.session) {
         const msgs = (data.session.messages || []).map((m) => ({
           role: m.role,
@@ -416,82 +434,65 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
         setCrewSpecialists(null);
         setRemixInfo(null);
         onSessionChange(sid);
+        if (data.session.currentGameId) onSelectGame?.(data.session.currentGameId);
       }
     } catch (err) {
-      console.error('Failed to load session', err);
+      console.error('Failed to load session');
     }
-  }, [onSessionChange]);
+  }, [onSessionChange,onSelectGame]);
+
+  const handled=useRef(null);
+  useEffect(()=>{
+    if(!request || request===handled.current) return;
+    handled.current=request;
+    setMessages([]);setInput('');setStreamTrace([]);setSuggestions([]);
+    setPlan(null);setCrewBlueprint(null);setCrewSpecialists(null);setRemixInfo(null);
+    if(request.sid) loadSession(request.sid);
+    if(request.message) send(request.message, undefined, request.display);
+  },[request]);
+
+  useEffect(()=>{onBusy(loading);},[loading,onBusy]);
+  const quickLabels = ['太空射击','创作织境','创意灵感','规划一款游戏'];
+  const prompts = selectedGameId
+    ? ['自动试玩 5 秒','对比三种手感','回顾上次创作','给我改进建议']
+    : ['创建一个射击游戏','创建织境「星灯渡口」，晚霞，风铃，点亮获得护盾','给我5个游戏创意','创作计划：创建一个射击游戏，然后自动试玩 5 秒'];
 
   return (
-    <div className="chat-panel warm-panel">
-      <header className="panel-header warm-header">
-        <div className="panel-title-row">
-          <span className="panel-accent warm-dot" />
-          <h2>Agent 对话</h2>
-        </div>
-        <div className="panel-header-actions">
-          <SessionHistory
-            currentSessionId={sessionId}
-            onLoadSession={loadSession}
-            onDeleteSession={(deletedId) => {
-              if (deletedId === sessionId) {
-                setMessages([]);
-                onSessionChange(null);
-              }
-            }}
-          />
-        </div>
-        <span className="panel-hint">自然语言操控整个创作工坊</span>
+    <div className="chat-panel">
+      <header className="panel-header">
+        <div className="panel-title-row"><Icon name="create"/><h2>{tr("创作助手")}</h2></div>
+        <span className="gp-status">{loading?tr("创作中"):tr("就绪")}</span>
       </header>
-
       <div className="chat-messages" ref={scrollRef}>
         {messages.length === 0 && (
           <div className="chat-empty">
-            <div className="chat-empty-mark bounce">◆</div>
-            <p>告诉 GenPlay Agent 你想创作什么</p>
-            <p className="chat-empty-sub">例如：创建一个叫「星空冒险」的射击游戏</p>
+            <Mark/><p>{selectedGameId?tr("下一步，想怎么改？"):tr("第一局，你想玩什么？")}</p>
             <div className="quick-prompts">
-              <button className="chip" onClick={() => send('创建一个叫跳跃冒险的平台跳跃游戏')}>
-                🎮 创建跳跃冒险
-              </button>
-              <button className="chip" onClick={() => send('创建一个叫星空远征的射击游戏')}>
-                🚀 创建星空远征
-              </button>
-              <button className="chip" onClick={() => send('创建一个叫黎明之剑的RPG回合制游戏')}>
-                ⚔️ 创建黎明之剑
-              </button>
-              <button className="chip" onClick={() => send('列出所有游戏')}>
-                📋 列出游戏
-              </button>
-              <button className="chip" onClick={() => send('给我5个游戏创意')}>
-                💡 创意灵感
-              </button>
-            </div>
-            <div className="inspire-grid">
-              {INSPIRATIONS.map((ins, i) => (
-                <button key={i} className="inspire-card" onClick={() => send(ins.prompt)} style={{ animationDelay: `${i * 50}ms` }}>
-                  <span className="inspire-ic">{ins.icon}</span>
-                  <span className="inspire-title">{ins.title}</span>
-                  <span className="inspire-hint">{ins.hint}</span>
-                </button>
-              ))}
+              {prompts.map((prompt,i)=><button className="chip" key={prompt} onClick={()=>send(prompt, undefined, tr(selectedGameId?prompt:quickLabels[i]))}>
+                <Icon name={['game','wand','create','plan'][i]} size={16}/>
+                {tr(selectedGameId?prompt:quickLabels[i])}
+              </button>)}
             </div>
           </div>
         )}
         {messages.map((m, i) => (
           <div key={i} className={`msg ${m.role}`}>
             <div className="msg-avatar" aria-hidden>
-              {m.role === 'user' ? '我' : 'AI'}
+              {m.role === 'user' ? tr("我") : 'G'}
             </div>
             <div className="msg-body">
               <div className="msg-bubble">{m.content}</div>
+              {m.meta?.creationPlan && <CreationPlan plan={m.meta.creationPlan} current={i===latestPlan && !livePlan}
+                send={loading ? null : send} selectedGameId={selectedGameId} onSelectGame={onSelectGame} />}
+              {m.meta?.checks?.map(check => <PlayEvidence key={check.id} check={check} />)}
               {m.meta?.remix && <RemixBadge remix={m.meta.remix} />}
               {m.meta?.blueprint && <CrewBlueprintCard blueprint={m.meta.blueprint} specialists={m.meta.specialists} onApply={() => send('落地这个创作团蓝图')} />}
               {m.meta?.toolTrace?.length > 0 && (
                 <div className="msg-trace">
+                  {m.meta.runtime && <span className="trace-tag">{tr(runtimeLabel(m.meta.runtime))}</span>}
                   {m.meta.toolTrace.map((t, ti) => (
                     <span key={ti} className={`trace-tag ${t.ok ? 'ok' : 'bad'}`}>
-                      {t.ok ? '✓' : '✗'} {t.tool}
+                      {t.ok ? '✓' : '✗'} {tr(toolLabel(t.tool))}
                     </span>
                   ))}
                 </div>
@@ -501,20 +502,21 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
         ))}
         {loading && (
           <div className="msg assistant">
-            <div className="msg-avatar" aria-hidden>AI</div>
+            <div className="msg-avatar" aria-hidden>G</div>
             <div className="msg-body">
               <div className="msg-bubble typing">
                 <span className="dots">
                   <span /><span /><span />
                 </span>
-                <span className="typing-text">思考规划中…</span>
+                <span className="typing-text">{tr("思考规划中…")}</span>
               </div>
-              {plan?.tools?.length > 0 && (
+              {livePlan && <CreationPlan plan={livePlan} live />}
+              {!livePlan && plan?.tools?.length > 0 && (
                 <div className="plan-card bounce-in">
-                  <div className="plan-card-title">📋 执行计划</div>
+                  <div className="plan-card-title">{tr("📋 执行计划")}</div>
                   <div className="plan-card-tools">
                     {plan.tools.map((t, i) => (
-                      <span key={i} className="plan-step">{i + 1}. {t}</span>
+                      <span key={i} className="plan-step">{i + 1}. {tr(toolLabel(t))}</span>
                     ))}
                   </div>
                 </div>
@@ -526,7 +528,7 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
                       <span className={`ts-${l.status}`}>
                         {l.status === 'ok' ? '✓' : l.status === 'bad' ? '✗' : '⚙'}
                       </span>
-                      <span className="ts-tag">{l.tool}</span>
+                      <span className="ts-tag">{tr(toolLabel(l.tool))}</span>
                       <span>{l.message}</span>
                     </div>
                   ))}
@@ -539,15 +541,15 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
 
       {suggestions.length > 0 && (
         <div className="suggestions">
-          <span className="suggestions-label">建议操作：</span>
+          <span className="suggestions-label">{tr("建议操作：")}</span>
           {suggestions.map((s, i) => (
             <button
               key={i}
               className="chip suggest-chip bounce-in"
               style={{ animationDelay: `${i * 40}ms` }}
-              onClick={() => send(s.message)}
+              onClick={() => send(s.message, undefined, tr(s.label))}
             >
-              {s.label}
+              {tr(s.label)}
             </button>
           ))}
         </div>
@@ -557,12 +559,13 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
         <textarea
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }}
-          placeholder="输入游戏创作指令，例如：给我3个混搭创意 / 生成程序化工坊关卡 / 设计2个NPC / 配置多人对战…"
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(input); } }}
+          aria-label={tr("游戏创作指令")}
+          placeholder={tr("先规划创建射击游戏，然后自动试玩 5 秒")}
           rows={2}
         />
-        <button className="btn-primary pulse-on-hover" onClick={() => send(input)} disabled={loading}>
-          {loading ? '…' : '发送'}
+        <button aria-label={loading?tr("停止"):tr("发送")} className="btn-primary" onClick={() => loading ? activeRequest.current?.abort() : send(input)}>
+          {loading ? tr("停止") : <Icon name="up" size={21}/>}
         </button>
       </div>
     </div>
@@ -577,6 +580,7 @@ export default function ChatPanel({ sessionId, onSessionChange, onGamesChanged, 
  * one-click "apply blueprint" button that dispatches the auto-apply path.
  */
 function CrewBlueprintCard({ blueprint, specialists, onApply }) {
+  const tr = useI18n();
   if (!blueprint) return null;
   const score = blueprint.critique?.score;
   const specialistList = Array.isArray(specialists) ? specialists : [];
@@ -591,7 +595,7 @@ function CrewBlueprintCard({ blueprint, specialists, onApply }) {
       <div className="crew-card-head">
         <span className="crew-ic">🎭</span>
         <div className="crew-head-text">
-          <div className="crew-title">{blueprint.title || '创作团蓝图'}</div>
+          <div className="crew-title">{blueprint.title || tr("创作团蓝图")}</div>
           <div className="crew-genre">{blueprint.genre || ''}</div>
         </div>
         {score != null && (
@@ -617,7 +621,7 @@ function CrewBlueprintCard({ blueprint, specialists, onApply }) {
         {blueprint.narrative?.scenarioKey && <span className="crew-tag">📖 {blueprint.narrative.scenarioKey}</span>}
         {blueprint.visual?.themeKey && <span className="crew-tag">🎨 {blueprint.visual.themeKey}</span>}
         {blueprint.mechanics?.summary && <span className="crew-tag">⚙️ {blueprint.mechanics.summary.slice(0, 40)}</span>}
-        {onApply && <button className="btn-primary btn-sm" onClick={onApply}>🚀 落地蓝图</button>}
+        {onApply && <button className="btn-primary btn-sm" onClick={onApply}>{tr("🚀 落地蓝图")}</button>}
       </div>
     </div>
   );
@@ -627,15 +631,16 @@ function CrewBlueprintCard({ blueprint, specialists, onApply }) {
  * RemixBadge - Shows the source game when a remix was created.
  */
 function RemixBadge({ remix }) {
+  const tr = useI18n();
   if (!remix?.remixOf) return null;
   return (
     <div className="remix-badge">
-      🔄 复刻自「{remix.sourceTitle || remix.remixOf}」
+      {tr("🔄 复刻自「")}{remix.sourceTitle || remix.remixOf}」
     </div>
   );
 }
 
-function dispatchEditorActions(actions, currentGameId, onSelectGame, onGamesChanged) {
+function dispatchEditorActions(actions, currentGameId, onSelectGame) {
   if (!actions || !actions.length) return;
   for (const action of actions) {
     switch (action.type) {
@@ -644,7 +649,6 @@ function dispatchEditorActions(actions, currentGameId, onSelectGame, onGamesChan
         events.emit('studio:select-game', action.payload || {});
         break;
       case 'sidebar:refresh-list':
-        onGamesChanged?.();
         events.emit('sidebar:refresh-list', action.payload || {});
         break;
       case 'studio:refresh-game':
@@ -697,6 +701,10 @@ function buildSuggestions(toolResults) {
   if (!toolResults?.length) return [];
   const out = [];
   const seen = new Set();
+  const created = toolResults.findLast(t => ['create_game', 'generate_game_template', 'remix_game'].includes(t.tool) && t.result?.ok);
+  if (supportsTrial(created?.result?.game?.genre)) {
+    out.push({ label: '录一局', message: '录一局' }, { label: '一局三变', message: '一局三变' });
+  }
   for (let i = toolResults.length - 1; i >= 0 && out.length < 4; i--) {
     const last = toolResults[i];
     const arr = SUGGESTION_MAP[last.tool] || [];
