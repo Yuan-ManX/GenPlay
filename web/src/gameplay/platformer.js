@@ -11,6 +11,7 @@ const KEYS = {
 };
 
 export default {
+  random: () => Math.random(),
   keys: KEYS,
   hint: 'A/D 移动 · 空格/W 跳跃（可二段跳）· 踩怪得分',
   init(canvas, config = {}) {
@@ -49,9 +50,9 @@ export default {
     const out = [...plats];
     let x = 200;
     for (let i = 0; i < count; i++) {
-      const w = 80 + Math.random() * 60;
-      const gap = (cfg.gapMin || 80) + Math.random() * ((cfg.gapMax || 160) - (cfg.gapMin || 80));
-      const y = groundY - 60 - Math.random() * (cfg.heightVar || 60);
+      const w = 80 + this.random() * 60;
+      const gap = (cfg.gapMin || 80) + this.random() * ((cfg.gapMax || 160) - (cfg.gapMin || 80));
+      const y = groundY - 60 - this.random() * (cfg.heightVar || 60);
       out.push({ x, y, w, h: 12 });
       x += w + gap;
     }
@@ -102,7 +103,7 @@ export default {
     s.frame++;
     if (s.frame % s.enemySpawn === 0) {
       s.enemies.push({
-        x: p.x + 500 + Math.random() * 100,
+        x: p.x + 500 + this.random() * 100,
         y: s.groundY - 28, w: 28, h: 28,
         vx: -s.enemySpeed,
         patrolBase: 0, patrolRange: 80,
@@ -114,8 +115,8 @@ export default {
     // 生成金币
     if (s.frame % 90 === 0) {
       s.coins.push({
-        x: p.x + 300 + Math.random() * 200,
-        y: s.groundY - 80 - Math.random() * 60,
+        x: p.x + 300 + this.random() * 200,
+        y: s.groundY - 80 - this.random() * 60,
         r: 8, vy: 0,
       });
     }

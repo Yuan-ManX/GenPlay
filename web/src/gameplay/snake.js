@@ -11,6 +11,8 @@ const KEYS = {
 };
 
 export default {
+  random: () => Math.random(),
+  now: () => performance.now(),
   keys: KEYS,
   hint: '方向键 / WASD 转向 · 吃食物变长 · 撞墙或自身失败',
   init(canvas, config = {}) {
@@ -35,7 +37,7 @@ export default {
       over: false,
       speed,
       moveAcc: 0,
-      lastTime: performance.now(),
+      lastTime: this.now(),
       foodValue: config.food?.value || 10,
       foodGrowth: config.food?.growth || 1,
       pendingGrowth: 0,
@@ -44,7 +46,7 @@ export default {
   _spawnFood(body, cols, rows) {
     let attempts = 0;
     while (attempts++ < 200) {
-      const f = { x: Math.floor(Math.random() * cols), y: Math.floor(Math.random() * rows) };
+      const f = { x: Math.floor(this.random() * cols), y: Math.floor(this.random() * rows) };
       if (!body.some((s) => s.x === f.x && s.y === f.y)) return f;
     }
     return { x: 0, y: 0 };
@@ -57,7 +59,7 @@ export default {
     else if (input.up && s.dir.y === 0) s.nextDir = { x: 0, y: -1 };
     else if (input.down && s.dir.y === 0) s.nextDir = { x: 0, y: 1 };
 
-    const now = performance.now();
+    const now = this.now();
     const dt = (now - s.lastTime) / 1000;
     s.lastTime = now;
     s.moveAcc += dt;

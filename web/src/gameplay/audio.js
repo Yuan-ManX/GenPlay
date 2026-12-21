@@ -167,6 +167,12 @@ export function createAudioRuntime() {
     osc.start(start);
     osc.stop(start + dur + 0.02);
     activeNodes.push(osc);
+    osc.onended = () => {
+      const i = activeNodes.indexOf(osc);
+      if (i >= 0) activeNodes.splice(i, 1);
+      osc.disconnect();
+      env.disconnect();
+    };
   };
 
   const noise = ({ dur, gain, when = 0 }) => {
@@ -246,6 +252,13 @@ export function createAudioRuntime() {
 
   return {
     unlock: ensure,
+    playNote(note, voice = 'bell', soft = false, when = 0) {
+      const freq = noteToFreq(note);
+      if (!freq) return;
+      tone({ freq: voice === 'bass' ? freq / 2 : freq, type: voice === 'reed' ? 'triangle' : 'sine',
+        when, gain: soft ? .085 : .28, dur: soft ? .23 : .48 });
+      if (!soft && voice === 'bell') tone({ freq: freq * 2, when, gain: .09, dur: .22 });
+    },
     playTrack,
     playSfx,
     setVolume,
@@ -253,5 +266,10 @@ export function createAudioRuntime() {
     isMuted: () => muted,
     getVolume: () => volume,
     stop,
+    dispose() {
+      stop();
+      if (ctx?.close) ctx.close().catch(() => {});
+      ctx = master = null;
+    },
   };
 }

@@ -13,6 +13,7 @@ const KEYS = {
 const BRICK_COLORS = ['#ef4444', '#f97316', '#fbbf24', '#22c55e', '#3b82f6'];
 
 export default {
+  random: () => Math.random(),
   keys: KEYS,
   hint: 'A/D 或方向键 移动球拍 · 空格 发射 · 击碎全部砖块获胜',
   init(canvas, config = {}) {
@@ -68,7 +69,7 @@ export default {
       b.x = s.paddle.x + s.paddle.w / 2;
       if (input.launch) {
         b.launched = true;
-        b.vx = b.speed * 0.6 * (Math.random() < 0.5 ? -1 : 1);
+        b.vx = b.speed * 0.6 * (this.random() < 0.5 ? -1 : 1);
         b.vy = -b.speed;
       }
       return;

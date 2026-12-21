@@ -3,6 +3,7 @@ import { DEFAULT_KEYS, PALETTE, hit, clamp, roundRect } from './engine.js';
 const KEYS = { ...DEFAULT_KEYS };
 
 export default {
+  random: () => Math.random(),
   keys: KEYS,
   hint: '左右键切换车道 · 躲避障碍 · 持续行驶得分',
   init(canvas, config = {}) {
@@ -33,7 +34,7 @@ export default {
     s.frame++;
     s.scrollY = (s.scrollY + s.obstacleSpeed) % 40;
     if (s.frame % s.obstacleSpawn === 0) {
-      const lane = Math.floor(Math.random() * s.lanes);
+      const lane = Math.floor(this.random() * s.lanes);
       s.obstacles.push({
         x: lane * s.laneW + (s.laneW - 30) / 2,
         y: -30, w: 30, h: 30,

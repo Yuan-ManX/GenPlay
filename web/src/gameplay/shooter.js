@@ -6,6 +6,7 @@ const KEYS = {
 };
 
 export default {
+  random: () => Math.random(),
   keys: KEYS,
   hint: '方向键 / WASD 移动 · 空格 射击 · 回车 重开',
   init(canvas, config = {}) {
@@ -44,9 +45,9 @@ export default {
     if (s.spawnAcc > s.enemySpawn) {
       s.spawnAcc = 0;
       s.enemies.push({
-        x: 20 + Math.random() * (s.W - 40),
+        x: 20 + this.random() * (s.W - 40),
         y: -24, w: 26, h: 26,
-        vy: s.enemySpeed + Math.random(),
+        vy: s.enemySpeed + this.random(),
       });
     }
     s.enemies.forEach((e) => (e.y += e.vy));

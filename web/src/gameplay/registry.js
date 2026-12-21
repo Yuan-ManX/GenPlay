@@ -1,3 +1,4 @@
+import weave from './weave.js';
 import shooter from './shooter.js';
 import adventure from './adventure.js';
 import rpg from './rpg.js';
@@ -25,6 +26,7 @@ import auto_battler from './auto_battler.js';
  * { keys, hint, init, update, render, onPointer? }
  */
 const REGISTRY = {
+  weave,
   shooter,
   adventure,
   rpg,
@@ -49,6 +51,7 @@ const REGISTRY = {
 
 // Chinese aliases -> standard genre key (kept in sync with agent planner)
 const GENRE_ALIASES = {
+  织境: 'weave',
   射击: 'shooter', 射击游戏: 'shooter',
   冒险: 'adventure', 冒险游戏: 'adventure',
   角色扮演: 'rpg', 回合制: 'rpg',
@@ -74,6 +77,7 @@ const GENRE_ALIASES = {
 const DEFAULT = adventure;
 
 export const GENRE_LABELS = {
+  weave: '织境',
   shooter: '射击生存',
   adventure: '收集探险',
   rpg: '回合制 RPG',
