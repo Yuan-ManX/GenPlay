@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n/Language.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../services/api.js';
 import events from '../services/events.js';
@@ -10,7 +11,7 @@ import events from '../services/events.js';
  * directly through the agent tool pipeline (for game-targeted tools)
  * or emits a semantic event the studio already listens to.
  *
- * Soft pink-purple warm palette with rounded corners and a gentle
+ * Warm orange palette with rounded corners and a gentle
  * bounce-in animation, consistent with the chat column aesthetic.
  */
 
@@ -29,7 +30,7 @@ const QUICK_COMMANDS = [
   { id: 'screenshot_game', label: '生成封面截图', hint: 'SVG 预览海报', icon: '🖼', needsGame: true },
   { id: 'publish_game', label: '发布上线', hint: '生成分享链接', icon: '🚀', needsGame: true },
   { id: 'export_game', label: '导出游戏包', hint: 'JSON 备份/迁移', icon: '📦', needsGame: true },
-  { id: 'agent_explain', label: '解释上次决策', hint: 'Agent 推理过程', icon: '🧠', needsGame: false },
+  { id: 'agent_explain', label: '回顾上次创作', hint: '查看操作、结果和耗时', icon: '🧠', needsGame: false },
   { id: 'edit_config_field', label: '修改配置字段', hint: '按路径读写 config', icon: '⚙️', needsGame: true },
   { id: 'edit_script', label: '生成游戏脚本', hint: '自然语言写逻辑', icon: '💻', needsGame: true },
   { id: 'manage_npc', label: '管理 NPC', hint: '添加/修改/删除角色', icon: '👤', needsGame: true },
@@ -71,6 +72,7 @@ const scenarioKeys = [
 ];
 
 export default function CommandPalette({ open, onClose, selectedGameId, sessionId }) {
+  const tr = useI18n();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -95,9 +97,9 @@ export default function CommandPalette({ open, onClose, selectedGameId, sessionI
         : QUICK_COMMANDS.filter((c) => !c.needsGame || selectedGameId);
     if (!q) return list;
     return list.filter((c) =>
-      (c.label + c.hint + c.id).toLowerCase().includes(q)
+      (tr(c.label) + tr(c.hint) + c.id).toLowerCase().includes(q)
     );
-  }, [query, subPanel, selectedGameId]);
+  }, [query, subPanel, selectedGameId, tr]);
 
   useEffect(() => setActiveIndex(0), [query, subPanel]);
 
@@ -111,7 +113,7 @@ export default function CommandPalette({ open, onClose, selectedGameId, sessionI
       try {
         await api.editorAction('apply_style_theme', { gameId: selectedGameId, theme: id.slice(6) }, sessionId);
         events.emit('studio:refresh-game', { gameId: selectedGameId });
-      } catch (e) { console.error(e); }
+      } catch (e) { console.error('操作未完成'); }
       setBusy(false);
       onClose();
       return;
@@ -122,7 +124,7 @@ export default function CommandPalette({ open, onClose, selectedGameId, sessionI
       try {
         await api.editorAction('apply_scenario', { gameId: selectedGameId, scenarioType: id.slice(9) }, sessionId);
         events.emit('studio:refresh-game', { gameId: selectedGameId });
-      } catch (e) { console.error(e); }
+      } catch (e) { console.error('操作未完成'); }
       setBusy(false);
       onClose();
       return;
@@ -139,7 +141,7 @@ export default function CommandPalette({ open, onClose, selectedGameId, sessionI
       await api.editorAction(id, args, sessionId);
       if (id === 'list_games') events.emit('sidebar:refresh-list', {});
       else if (selectedGameId) events.emit('studio:refresh-game', { gameId: selectedGameId });
-    } catch (e) { console.error(e); }
+    } catch (e) { console.error('操作未完成'); }
     setBusy(false);
     onClose();
   };
@@ -175,17 +177,17 @@ export default function CommandPalette({ open, onClose, selectedGameId, sessionI
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKey}
-            placeholder={subPanel ? '选择…' : '搜索命令…（Cmd+K 打开 / Esc 关闭）'}
+            placeholder={subPanel ? tr("选择…") : tr("搜索命令…（Cmd+K 打开 / Esc 关闭）")}
             className="cmd-input"
           />
           {subPanel && (
-            <button className="cmd-back" onClick={() => setSubPanel(null)}>← 返回</button>
+            <button className="cmd-back" onClick={() => setSubPanel(null)}>{tr("← 返回")}</button>
           )}
         </div>
 
         <div className="cmd-list">
           {filtered.length === 0 && (
-            <div className="cmd-empty">没有匹配的命令</div>
+            <div className="cmd-empty">{tr("没有匹配的命令")}</div>
           )}
           {filtered.map((cmd, i) => (
             <button
@@ -195,18 +197,18 @@ export default function CommandPalette({ open, onClose, selectedGameId, sessionI
               onClick={() => handleSelect(cmd)}
             >
               <span className="cmd-icon">{cmd.icon}</span>
-              <span className="cmd-label">{cmd.label}</span>
-              <span className="cmd-hint">{cmd.hint}</span>
+              <span className="cmd-label">{tr(cmd.label)}</span>
+              <span className="cmd-hint">{tr(cmd.hint)}</span>
               {cmd.needsGame && !selectedGameId && (
-                <span className="cmd-disabled">需选择游戏</span>
+                <span className="cmd-disabled">{tr("需选择游戏")}</span>
               )}
             </button>
           ))}
         </div>
 
         <div className="cmd-footer">
-          <span>↑↓ 选择 · ↵ 执行 · Esc 关闭</span>
-          {busy && <span className="cmd-busy">执行中…</span>}
+          <span>{tr("↑↓ 选择 · ↵ 执行 · Esc 关闭")}</span>
+          {busy && <span className="cmd-busy">{tr("执行中…")}</span>}
         </div>
       </div>
     </div>

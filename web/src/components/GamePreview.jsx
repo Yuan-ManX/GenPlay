@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n/Language.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { getEngine, getLabel } from '../gameplay/registry.js';
 import {
@@ -6,6 +7,9 @@ import {
 } from '../gameplay/engine.js';
 import { createAudioRuntime, pickTrackForGenre } from '../gameplay/audio.js';
 import { readProfile, writeProfile, mergeStats, evaluateAchievements } from '../gameplay/progress.js';
+import WeavePanel from './WeavePanel.jsx';
+import { summarizeSailing } from '../gameplay/chapterEvolution.js';
+import { createJourney } from '../gameplay/journey.js';
 import events from '../services/events.js';
 
 /**
@@ -15,13 +19,75 @@ import events from '../services/events.js';
  * Round 6 adds an immersive runtime: procedural soundtrack + SFX, touch pad,
  * gamepad input, achievement unlocks and a persistent best score.
  */
-export default function GamePreview({ game }) {
+export default function GamePreview({ game, suspended = false, studio, onChapter }) {
+  const tr = useI18n();
+  const [draft, setDraft] = useState(null);
+  const dialog = useRef(null);
+  if (!studio) return <PreviewSession game={game} suspended={suspended} onChapter={onChapter} />;
+  return <>
+    <PreviewSession game={game} suspended={suspended || !!draft} studio={studio}
+      onTry={(config, startChapter) => {
+        // No game ID, so this session cannot load or commit world progress.
+        setDraft({ name:'航路试演', genre:'weave', config, startChapter });
+        dialog.current.showModal();
+      }} />
+    <dialog className="weave-dialog" aria-label={tr("航路试演")} ref={dialog} onClose={() => setDraft(null)}>
+      {draft && <PreviewSession game={draft} suspended={suspended} />}
+      <footer>{tr("试演不计入存档")}<button className="btn-primary" onClick={() => dialog.current.close()}>{tr("返回编排")}</button></footer>
+    </dialog>
+  </>;
+}
+
+const touchLabels = {
+  left:'←', right:'→', up:'↑', down:'↓', shoot:'射击', jump:'跳跃', launch:'发射',
+  attack:'攻击', skill_fire:'火球', skill_heal:'治愈', defend:'防御', light:'轻拳',
+  heavy:'重拳', block:'防御', start_wave:'下一波', descend:'下层', end_turn:'结束',
+  gather:'采集', next:'继续', start_battle:'开战', reset:'重洗',
+  lane0:'D', lane1:'F', lane2:'J', lane3:'K',
+};
+const directions = ['left','up','down','right'];
+
+function TouchPad({genre, engine, enabled, controller}) {
+  const tr = useI18n();
+  if (enabled === false) return null;
+  const keys = new Set(Object.values(engine.keys));
+  // Some engines inherit unused directions and fire from the default key map.
+  if (['simulation','adventure','racing'].includes(genre)) keys.delete('shoot');
+  if (['racing','platformer'].includes(genre)) { keys.delete('up'); keys.delete('down'); }
+  const pad = directions.filter(key => keys.has(key));
+  const actions = [...keys].filter(key => !directions.includes(key) && !['confirm','clear'].includes(key));
+  function button(action) {
+    const number = action.match(/(\d+)$/);
+    const label = genre === 'weave' && action === 'shoot' ? '冲刺' :
+      touchLabels[action] || (number ? Number(number[1])+1 : action);
+    const release = () => controller.current?.release(action);
+    return <button key={action} type="button" className={'touch-btn'+(pad.includes(action)?'':' touch-btn-action')}
+      onPointerDown={e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);controller.current?.press(action);}}
+      onPointerUp={release} onLostPointerCapture={release} onPointerCancel={release}
+      onKeyDown={e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();controller.current?.press(action);}}}
+      onKeyUp={release} onBlur={release}>{tr(label)}</button>;
+  }
+  return <div className={enabled?'touch-pad':'touch-pad touch-auto'} role="group" aria-label={tr("触屏操作")}>
+    {pad.map(button)}{actions.map(button)}
+  </div>;
+}
+
+function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
+  const tr = useI18n();
+  const composing = Boolean(studio);
+  const [sailing,setSailing] = useState(null);
+  const [journey, setJourney] = useState({ count: 0 });
+  const suspendedRef = useRef(suspended);
   const canvasRef = useRef(null);
   const stateRef = useRef(null);
   const resetRef = useRef(null);
   const audioRef = useRef(null);
   const touchRef = useRef(null);
   const overRef = useRef(false);
+  const [chapter, setChapter] = useState(null);
+  useEffect(() => {
+    if (chapter) onChapter?.(chapter.index);
+  }, [chapter, onChapter]);
   const [status, setStatus] = useState('ready');
   const [score, setScore] = useState(0);
   const [over, setOver] = useState(false);
@@ -33,8 +99,16 @@ export default function GamePreview({ game }) {
   const invincibleRef = useRef(false);
   const godmodeRef = useRef(false);
   const pausedRef = useRef(false);
+  useEffect(() => {
+    suspendedRef.current = suspended;
+    audioRef.current?.setMuted(suspended || muted);
+  }, [suspended, muted]);
+
   const genre = (game?.genre || 'adventure').toLowerCase();
   const engine = getEngine(genre);
+  useEffect(() => {
+    if (composing && genre === 'weave') canvasRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [composing, genre, game?.id]);
   const presentation = game?.config?.presentation || {};
   const controls = game?.config?.controls || {};
 
@@ -45,6 +119,8 @@ export default function GamePreview({ game }) {
     const H = canvas.height = 400;
     const keysDown = new Set();
     const padActions = new Set();
+    const touchHeld = new Set();
+    const touchTaps = new Set();
 
     // Custom controls: merge the agent-configured remap over the engine's
     // default key map (action -> key stored on config.controls.remap).
@@ -78,7 +154,7 @@ export default function GamePreview({ game }) {
     const audio = createAudioRuntime();
     audioRef.current = audio;
     audio.setVolume(presentation.volume ?? 0.7);
-    audio.setMuted(Boolean(presentation.muted));
+    audio.setMuted(suspendedRef.current || Boolean(presentation.muted));
     setMuted(Boolean(presentation.muted));
     const track = pickTrackForGenre(game?.audio?.composed, genre);
 
@@ -86,8 +162,18 @@ export default function GamePreview({ game }) {
     const profileRef = { current: readProfile(game?.id) };
     setBest(profileRef.current.best);
 
+    let journeyRecorder, previous, assisted;
+    setSailing(null);
     const reset = () => {
-      stateRef.current = engine.init(canvas, game?.config || {});
+      assisted = false;
+      if (composing) {
+        journeyRecorder = createJourney();
+        setJourney({ count: 0 });
+      }
+      const s = engine.init(canvas, game?.config || {}, game?.id, previous, game?.startChapter);
+      previous = stateRef.current = s;
+      setChapter(genre === 'weave' && s.chapters?.length > 1 ? { title:s.title, index:s.chapter } : null);
+      keysDown.clear(); touchHeld.clear(); touchTaps.clear();
       overRef.current = false;
       setScore(0);
       setOver(false);
@@ -101,16 +187,15 @@ export default function GamePreview({ game }) {
     resetRef.current = reset;
     reset();
 
-    // Touch pad handlers let the on-screen buttons drive the same key state.
+    // A quick tap between animation frames still reaches the next input sample.
     touchRef.current = {
       press(action) {
-        const acts = action === 'action' ? ['jump', 'shoot'] : [action];
-        acts.forEach((a) => keysDown.add(a));
+        if (suspendedRef.current || pausedRef.current) return;
+        audio.unlock();
+        touchHeld.add(action);
+        touchTaps.add(action);
       },
-      release(action) {
-        const acts = action === 'action' ? ['jump', 'shoot'] : [action];
-        acts.forEach((a) => keysDown.delete(a));
-      },
+      release(action) { touchHeld.delete(action); },
     };
 
     // Gamepad polling: D-pad axes drive movement, buttons drive jump/shoot.
@@ -134,13 +219,19 @@ export default function GamePreview({ game }) {
     let acc = 0;
     let last = performance.now();
     const loop = (now) => {
+      if (suspendedRef.current) {
+        keysDown.clear(); touchHeld.clear(); touchTaps.clear();
+        last = now;
+        raf = requestAnimationFrame(loop);
+        return;
+      }
       const s = stateRef.current;
       if (!s) { raf = requestAnimationFrame(loop); return; }
 
       pollGamepad();
 
       // Respect the agent-controlled pause and speed multiplier.
-      const dt = (now - last) / 1000;
+      const dt = Math.min(.1, (now - last) / 1000);
       last = now;
       if (!pausedRef.current) {
         acc += dt * speedRef.current;
@@ -148,6 +239,9 @@ export default function GamePreview({ game }) {
         const step = 1 / 60;
         while (acc >= step) {
           const input = readInput(keymap, keysDown, padActions);
+          for (const action of touchHeld) input[action] = true;
+          for (const action of touchTaps) input[action] = true;
+          touchTaps.clear();
           // Apply invincibility: suppress damage by clearing enemy collisions.
           if (invincibleRef.current && s.player) s.player.invincible = true;
           // God mode: grant max score and one-hit kills.
@@ -155,7 +249,10 @@ export default function GamePreview({ game }) {
             if (s.player) { s.player.hp = 999; s.player.atk = 9999; }
             if (s.enemies) s.enemies.forEach((e) => { e.hp = 1; });
           }
+          if (invincibleRef.current || godmodeRef.current || speedRef.current !== 1) assisted = true;
           engine.update(s, input);
+          engine.audio?.(s, audio);
+          if (journeyRecorder?.step(s, input)) setJourney(journeyRecorder.snapshot());
           acc -= step;
         }
       }
@@ -164,7 +261,7 @@ export default function GamePreview({ game }) {
       if (s.score !== undefined) {
         if (s.score > prevScoreRef.current) {
           if (!reducedMotion) shakeTrigger(shake, 3.5);
-          if (now - lastPickupAt.current > 220) {
+          if (!engine.audio && now - lastPickupAt.current > 220) {
             audio.playSfx('onPickup');
             lastPickupAt.current = now;
           }
@@ -179,6 +276,11 @@ export default function GamePreview({ game }) {
         setOver(isOver);
         setStatus(isOver ? 'over' : (pausedRef.current ? 'paused' : 'running'));
         if (isOver) {
+          if (composing && genre === 'weave' && !assisted) {
+            const run = summarizeSailing(s);
+            if (run) setSailing({id:game.id,run});
+          }
+          if (s.nextTitle) setChapter({ title:s.title, index:s.chapter, next:s.nextTitle });
           audio.playSfx(solved ? 'onWin' : 'onLose');
           // Fold this session into the persistent profile, then unlock badges.
           const session = {
@@ -223,6 +325,8 @@ export default function GamePreview({ game }) {
     raf = requestAnimationFrame(loop);
 
     const onKey = (e) => {
+      if (suspendedRef.current || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.type === 'keydown' && (e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target?.tagName))) return;
       const k = keymap[e.key];
       if (!k) return;
       e.preventDefault();
@@ -245,10 +349,13 @@ export default function GamePreview({ game }) {
     // Canvas pointer interactions (puzzle clicks, sandbox build/delete, etc.)
     const onPointer = (e, isRight = false) => {
       audio.unlock();
+      if (suspendedRef.current || pausedRef.current) return;
+      canvas.focus({ preventScroll: true });
       const rect = canvas.getBoundingClientRect();
       const x = (e.clientX - rect.left) * (W / rect.width);
       const y = (e.clientY - rect.top) * (H / rect.height);
       if (engine.onPointer && stateRef.current) {
+        if (journeyRecorder?.tap(stateRef.current, x, y)) setJourney(journeyRecorder.snapshot());
         engine.onPointer(stateRef.current, x, y, isRight);
       }
     };
@@ -260,6 +367,7 @@ export default function GamePreview({ game }) {
     // Listen for runtime control commands emitted by the control_runtime agent
     // tool (forwarded from StudioPanel via the runtime:command event).
     const onRuntime = ({ command, speed, entity, count, enabled }) => {
+      if (['invincible','godmode','win','lose','spawn','speed'].includes(command)) assisted = true;
       switch (command) {
         case 'restart': reset(); break;
         case 'speed': if (typeof speed === 'number') speedRef.current = speed; break;
@@ -315,6 +423,7 @@ export default function GamePreview({ game }) {
     const onLoadCheckpoint = ({ checkpoint }) => {
       if (!checkpoint?.id || !runtimeCheckpoints[checkpoint.id]) return;
       const snap = runtimeCheckpoints[checkpoint.id];
+      assisted = true;
       // Merge saved fields back into the live state (keep non-serializable refs).
       Object.keys(snap).forEach((k) => { stateRef.current[k] = snap[k]; });
       overRef.current = false;
@@ -324,10 +433,12 @@ export default function GamePreview({ game }) {
     events.on('runtime:save-checkpoint', onSaveCheckpoint);
     events.on('runtime:load-checkpoint', onLoadCheckpoint);
 
-    canvas.focus?.();
+    if (!/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) {
+      canvas.focus?.({ preventScroll: true });
+    }
     return () => {
       cancelAnimationFrame(raf);
-      audio.stop();
+      audio.dispose();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKey);
       canvas.removeEventListener('click', onClick);
@@ -338,7 +449,7 @@ export default function GamePreview({ game }) {
       events.off('runtime:save-checkpoint', onSaveCheckpoint);
       events.off('runtime:load-checkpoint', onLoadCheckpoint);
     };
-  }, [genre, game?.id, JSON.stringify(game?.config), JSON.stringify(game?.vfx), JSON.stringify(game?.environment), JSON.stringify(game?.audio?.composed), JSON.stringify(game?.meta?.achievements)]);
+  }, [composing, genre, game?.id, JSON.stringify(game?.config), JSON.stringify(game?.vfx), JSON.stringify(game?.environment), JSON.stringify(game?.audio?.composed), JSON.stringify(game?.meta?.achievements)]);
 
   const handleRestart = () => resetRef.current?.();
 
@@ -351,89 +462,46 @@ export default function GamePreview({ game }) {
   return (
     <div className="game-preview">
       <div className="preview-head">
-        <span className="preview-title">{game?.name || '未命名游戏'}</span>
-        <span className="preview-genre">{getLabel(genre)}</span>
+        <span className="preview-title">{game?.name || tr("未命名游戏")}</span>
+        {chapter && <span className="preview-chapter">{chapter.title}</span>}
+        <span className="preview-genre">{tr(getLabel(genre))}</span>
         <span className={`preview-status ${status}`}>
-          {status === 'running' ? '运行中' : status === 'over' ? '已结束' : status === 'paused' ? '已暂停' : '就绪'}
+          {status === 'running' ? tr("运行中") : status === 'over' ? tr("已结束") : status === 'paused' ? tr("已暂停") : tr("就绪")}
         </span>
       </div>
       <canvas
         ref={canvasRef}
         tabIndex={0}
-        className="preview-canvas"
-        aria-label="游戏预览画布"
+        className={genre === 'weave' ? 'preview-canvas weave-canvas' : 'preview-canvas'}
+        aria-label={tr("游戏预览画布")}
       />
       {/* Achievement unlock toasts, persistent across the session. */}
       {toasts.length > 0 && (
         <div className="preview-toasts">
           {toasts.map((t) => (
             <div key={t.id} className="toast-chip">
-              <span className="toast-icon">{t.icon}</span> 解锁成就「{t.name}」
+              <span className="toast-icon">{t.icon}</span> {tr("解锁成就「")}{t.name}」
             </div>
           ))}
         </div>
       )}
-      {/* On-screen touch pad, enabled by configure_controls (touchPad). */}
-      {controls.touchPad && (
-        <div className="touch-pad" aria-label="触屏方向键">
-          <div className="touch-row">
-            <button
-              className="touch-btn"
-              onPointerDown={(e) => { e.preventDefault(); touchRef.current?.press('up'); }}
-              onPointerUp={() => touchRef.current?.release('up')}
-              onPointerLeave={() => touchRef.current?.release('up')}
-              onPointerCancel={() => touchRef.current?.release('up')}
-            >▲</button>
-          </div>
-          <div className="touch-row">
-            <button
-              className="touch-btn"
-              onPointerDown={(e) => { e.preventDefault(); touchRef.current?.press('left'); }}
-              onPointerUp={() => touchRef.current?.release('left')}
-              onPointerLeave={() => touchRef.current?.release('left')}
-              onPointerCancel={() => touchRef.current?.release('left')}
-            >◀</button>
-            <button
-              className="touch-btn touch-btn-action"
-              onPointerDown={(e) => { e.preventDefault(); touchRef.current?.press('action'); }}
-              onPointerUp={() => touchRef.current?.release('action')}
-              onPointerLeave={() => touchRef.current?.release('action')}
-              onPointerCancel={() => touchRef.current?.release('action')}
-            >●</button>
-            <button
-              className="touch-btn"
-              onPointerDown={(e) => { e.preventDefault(); touchRef.current?.press('right'); }}
-              onPointerUp={() => touchRef.current?.release('right')}
-              onPointerLeave={() => touchRef.current?.release('right')}
-              onPointerCancel={() => touchRef.current?.release('right')}
-            >▶</button>
-          </div>
-          <div className="touch-row">
-            <button
-              className="touch-btn"
-              onPointerDown={(e) => { e.preventDefault(); touchRef.current?.press('down'); }}
-              onPointerUp={() => touchRef.current?.release('down')}
-              onPointerLeave={() => touchRef.current?.release('down')}
-              onPointerCancel={() => touchRef.current?.release('down')}
-            >▼</button>
-          </div>
-        </div>
-      )}
+      <TouchPad genre={genre} engine={engine} enabled={controls.touchPad} controller={touchRef}/>
       <div className="preview-foot">
-        <span>得分 <b>{score}</b></span>
-        {best > 0 && <span className="preview-best">最佳 <b>{best}</b></span>}
-        <span className="preview-controls">{engine.hint}</span>
-        <button className="btn-ghost btn-sm" onClick={toggleMute} title="切换声音">
-          {muted ? '🔇 静音' : '🔊 声音'}
+        <span>{tr("得分")} <b>{score}</b></span>
+        {best > 0 && <span className="preview-best">{tr("最佳")} <b>{best}</b></span>}
+        <span className="preview-controls">{tr(engine.hint)}</span>
+        <button className="btn-ghost btn-sm" onClick={toggleMute} title={tr("切换声音")}>
+          {muted ? tr("静音") : tr("声音")}
         </button>
         {over && (
-          <button className="btn-ghost btn-sm" onClick={handleRestart}>重新开始</button>
+          <button className="btn-ghost btn-sm" onClick={handleRestart}>{chapter?.next ? '继续 · ' + chapter.next + ' →' : tr("重新开始")}</button>
         )}
       </div>
+      {studio && <WeavePanel key={game.id + JSON.stringify([game.config?.weave, game.config?.voyage])} currentChapter={chapter?.index} sailing={sailing?.id === game.id ? sailing.run : null} game={game} onTry={onTry} journey={journey} suspended={suspended} {...studio} />}
       {/* Runtime checkpoints managed by the checkpoint_state agent tool. */}
       {Array.isArray(game?.checkpoints) && game.checkpoints.length > 0 && (
         <div className="checkpoint-bar">
-          <span className="checkpoint-label">💾 检查点</span>
+          <span className="checkpoint-label">{tr("💾 检查点")}</span>
           {game.checkpoints.map((cp) => (
             <button
               key={cp.id}
