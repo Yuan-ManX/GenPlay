@@ -20,7 +20,7 @@ export function undoRedoTool({ gameService, undoManager }) {
         gameId: { type: 'string', description: 'Target game id' },
         action: { type: 'string', description: 'undo | redo | peek | history (default: undo)' },
       },
-      required: ['gameId', 'action'],
+      required: ['gameId'],
     },
     async execute({ gameId, action, sessionId }) {
       if (!gameService) return { ok: false, error: 'Game service not ready' };
@@ -51,52 +51,30 @@ export function undoRedoTool({ gameService, undoManager }) {
         };
       }
 
-      if (act === 'undo') {
-        const snapshot = undoManager.undo(gameId);
-        if (!snapshot) return { ok: false, error: '没有可撤销的操作' };
-        // Push current state to future so redo can restore it.
-        const currentClone = JSON.parse(JSON.stringify(game));
-        currentClone.__label = snapshot.__label;
-        currentClone.__action = snapshot.__action;
-        currentClone.__ts = snapshot.__ts;
-        undoManager.pushFuture(gameId, currentClone);
-        // Strip metadata before persisting.
-        const restore = { ...snapshot };
-        delete restore.__label; delete restore.__action; delete restore.__ts;
-        const restored = await gameService.update(gameId, restore);
+      if (act === 'undo' || act === 'redo') {
+        const undo = act === 'undo';
+        const snapshot = undoManager[act](gameId);
+        const label = undo ? '撤销' : '重做';
+        if (!snapshot) return { ok:false, error:'没有可' + label + '的操作' };
+        const { __label, __action, __ts, ...restore } = snapshot;
+        const current = { ...structuredClone(game), __label, __action, __ts };
+        let restored;
+        try {
+          restored = await gameService.update(gameId,{ ...restore, _configReplace:true });
+          if (!restored) throw new Error('未能恢复作品');
+        } catch (err) {
+          if (undo) undoManager.pushPast(gameId,snapshot);
+          else undoManager.pushFuture(gameId,snapshot);
+          throw err;
+        }
+        if (undo) undoManager.pushFuture(gameId,current);
+        else undoManager.pushPast(gameId,current);
         return {
-          ok: true,
-          game: restored,
-          restored: true,
-          label: snapshot.__label || '上一操作',
-          summary: `已撤销：${snapshot.__label || '上一操作'}`,
-          editorActions: [
-            { type: 'studio:refresh-game', gameId, payload: { restored } },
-            { type: 'studio:undo-status', gameId, payload: undoManager.peek(gameId) },
-          ],
-        };
-      }
-
-      if (act === 'redo') {
-        const snapshot = undoManager.redo(gameId);
-        if (!snapshot) return { ok: false, error: '没有可重做的操作' };
-        const currentClone = JSON.parse(JSON.stringify(game));
-        currentClone.__label = snapshot.__label;
-        currentClone.__action = snapshot.__action;
-        currentClone.__ts = snapshot.__ts;
-        undoManager.pushPast(gameId, currentClone);
-        const restore = { ...snapshot };
-        delete restore.__label; delete restore.__action; delete restore.__ts;
-        const restored = await gameService.update(gameId, restore);
-        return {
-          ok: true,
-          game: restored,
-          restored: true,
-          label: snapshot.__label || '重做操作',
-          summary: `已重做：${snapshot.__label || '重做操作'}`,
-          editorActions: [
-            { type: 'studio:refresh-game', gameId, payload: { restored } },
-            { type: 'studio:undo-status', gameId, payload: undoManager.peek(gameId) },
+          ok:true, game:restored, restored:true, label:__label || '上一操作',
+          summary:'已' + label + '「' + (__label || '上一操作') + '」',
+          editorActions:[
+            { type:'studio:refresh-game', gameId, payload:{ gameId, restored } },
+            { type:'studio:undo-status', gameId, payload:undoManager.peek(gameId) },
           ],
         };
       }

@@ -22,11 +22,13 @@ export function tweakParamsTool({ gameService }) {
         hp: { type: 'number', description: '玩家生命值（绝对值）' },
         damage: { type: 'number', description: '玩家单次攻击伤害' },
         difficulty: { type: 'string', description: '难度预设：easy/normal/hard/hell 或 简单/普通/困难/地狱' },
-        enemySpeed: { type: 'number', description: '敌人速度倍率或绝对值' },
-        enemyHp: { type: 'number', description: '敌人血量倍率或绝对值' },
+        enemySpeed: { type: 'number', description: '敌人速度，默认绝对值' },
+        enemyHp: { type: 'number', description: '敌人血量，默认绝对值' },
+        enemySpeedFactor: { type:'boolean',description:'将敌人速度作为倍率' },
+        enemyHpFactor: { type:'boolean',description:'将敌人血量作为倍率' },
       },
     },
-    async execute({ gameId, speed, hp, damage, difficulty, enemySpeed, enemyHp }) {
+    async execute({ gameId, speed, hp, damage, difficulty, enemySpeed, enemyHp, enemySpeedFactor, enemyHpFactor }) {
       if (!gameService) return { ok: false, error: '游戏数据服务未就绪' };
       if (!gameId) return { ok: false, error: '缺少 gameId' };
       const game = await gameService.getById(gameId);
@@ -35,6 +37,12 @@ export function tweakParamsTool({ gameService }) {
       const before = structuredClone(game.config || {});
       const cfg = structuredClone(game.config || {});
       const changes = [];
+      if ((enemySpeed != null || enemyHp != null) && !cfg.enemy) return {ok:false,error:'当前玩法没有敌人参数。'};
+      if ((speed != null || hp != null || damage != null) && !cfg.player) return {ok:false,error:'当前玩法没有玩家参数。'};
+      if ((enemySpeedFactor && !Number.isFinite(cfg.enemy?.speed * enemySpeed)) ||
+          (enemyHpFactor && !Number.isFinite(cfg.enemy?.hp * enemyHp))) {
+        return {ok:false,error:'缺少可按倍率调整的敌人初始数值。'};
+      }
 
       // Apply difficulty preset first (multiplier based)
       if (difficulty) {
@@ -65,11 +73,11 @@ export function tweakParamsTool({ gameService }) {
         changes.push(`玩家攻击力 → ${cfg.player.atk}`);
       }
       if (typeof enemySpeed === 'number' && cfg.enemy) {
-        cfg.enemy.speed = round2(enemySpeed);
+        cfg.enemy.speed = round2(enemySpeedFactor ? cfg.enemy.speed * enemySpeed : enemySpeed);
         changes.push(`敌人速度 → ${cfg.enemy.speed}`);
       }
       if (typeof enemyHp === 'number' && cfg.enemy) {
-        cfg.enemy.hp = round(enemyHp);
+        cfg.enemy.hp = round(enemyHpFactor ? cfg.enemy.hp * enemyHp : enemyHp);
         changes.push(`敌人血量 → ${cfg.enemy.hp}`);
       }
 
