@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 export class ChatController {
   constructor(agentService) {
     this.service = agentService;
@@ -5,8 +6,8 @@ export class ChatController {
 
   chat = async (req, res, next) => {
     try {
-      const { message, sessionId } = req.body;
-      const result = await this.service.chat({ sessionId, message });
+      const { message, sessionId, selectedGameId } = req.body;
+      const result = await this.service.chat({ sessionId, message, selectedGameId, planId:req.body.planId });
       res.json({ ok: true, ...result });
     } catch (err) { next(err); }
   };
@@ -18,21 +19,25 @@ export class ChatController {
    */
   stream = async (req, res, next) => {
     try {
-      const { message, sessionId } = req.body;
+      const { message, sessionId, selectedGameId } = req.body;
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       });
-      res.write(`event: hello\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+      const sid = sessionId || this.service.newSession();
+      res.write(`event: hello\ndata: ${JSON.stringify({ ok: true, sessionId:sid })}\n\n`);
       const send = (type, data) => {
         try { res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); } catch (_) {}
       };
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
       const result = await this.service.chatStream({
-        sessionId,
+        signal: controller.signal, selectedGameId,
+        sessionId:sid, planId:req.body.planId,
         message,
-        onEvent: (ev) => send(ev.type, ev),
+        onEvent: (ev) => send(ev.type, ev.type==='tool_start' ? {type:ev.type,tool:ev.tool} : ev),
       });
       // Final consolidated payload so non-SSE-aware clients still get the full result.
       send('result', { ok: true, ...result });
@@ -40,7 +45,7 @@ export class ChatController {
       res.end();
     } catch (err) {
       try {
-        res.write(`event: error\ndata: ${JSON.stringify({ ok: false, error: err.message })}\n\n`);
+        res.write(`event: error\ndata: ${JSON.stringify({ ok: false, error: publicError(err) })}\n\n`);
       } catch (_) {}
       try { res.end(); } catch (_) {}
       if (!res.headersSent) next(err);

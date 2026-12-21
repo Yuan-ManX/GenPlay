@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 /**
  * TemplateController - REST endpoints for game templates.
  * Lists the live genre catalog (Chinese label + icon + tagline) straight
@@ -23,7 +24,7 @@ export class TemplateController {
         description: tmpl?.description || 'Create a fully-featured starter game from a genre template.',
       });
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: publicError(err) });
     }
   };
 
@@ -38,7 +39,7 @@ export class TemplateController {
       });
       res.json(result.result);
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: publicError(err) });
     }
   };
 }

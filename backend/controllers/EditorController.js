@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 /**
  * EditorController - Frontend studio panel agent-tool proxy.
  * Frontend calls agent tools by signature; returned editorActions drive
@@ -30,7 +31,7 @@ export class EditorController {
 
   /**
    * SSE streaming variant of runAction. Emits:
-   *   event: start  -> { tool, args }
+   *   event: start  -> { tool }
    *   event: result -> { tool, ok, summary, editorActions, ...result }
    * Mirrors the chat stream contract so the frontend reuses its SSE parser.
    */
@@ -51,12 +52,12 @@ export class EditorController {
         res.write(`data: ${JSON.stringify(data)}\n\n`);
       };
 
-      send('start', { tool, args });
+      send('start', { tool });
       try {
         const data = await this.service.runTool({ toolName: tool, args, sessionId });
         send('result', data);
       } catch (err) {
-        send('error', { tool, error: err.message || String(err) });
+        send('error', { tool, error: publicError(err) });
       }
       res.end();
     } catch (err) { next(err); }

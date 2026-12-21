@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 /**
  * CrewController - REST endpoint for multi-agent specialist crew dispatch.
  * Wraps the dispatch_crew agent tool so the frontend can trigger a
@@ -21,7 +22,7 @@ export class CrewController {
       });
       res.json(result.result);
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: publicError(err) });
     }
   };
 }
