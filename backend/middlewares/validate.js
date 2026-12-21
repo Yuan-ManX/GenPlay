@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 /**
  * 参数校验中间件
  */
@@ -22,7 +23,7 @@ export function validateBody(rules) {
  * 对常见错误进行分类映射，输出结构化错误信息。
  */
 export function errorHandler(err, req, res, next) {
-  console.error(`[error] ${req.method} ${req.originalUrl}:`, err.message);
+  if (res.headersSent) return next(err);
 
   let status = err.status || 500;
   let code = 'INTERNAL_ERROR';
@@ -37,9 +38,10 @@ export function errorHandler(err, req, res, next) {
     code = 'INTERNAL_ERROR';
   }
 
-  res.status(status).json({ ok: false, error: err.message || '服务器内部错误', code });
+  console.error('[error]', req.method, status, code);
+  res.status(status).json({ ok: false, error: publicError({status,code}), code });
 }
 
 export function notFound(req, res) {
-  res.status(404).json({ ok: false, error: `接口不存在: ${req.originalUrl}` });
+  res.status(404).json({ ok: false, error: '接口不存在' });
 }

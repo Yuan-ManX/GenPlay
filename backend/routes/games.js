@@ -1,3 +1,4 @@
+import {publicError} from '../../shared/errors.js';
 import { Router } from 'express';
 import { GameController } from '../controllers/GameController.js';
 import { validateBody } from '../middlewares/validate.js';
@@ -20,7 +21,7 @@ export function gameRoutes(gameService, agentService) {
       });
       res.json(result.result);
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: publicError(err) });
     }
   };
 
@@ -28,6 +29,13 @@ export function gameRoutes(gameService, agentService) {
   router.get('/stats', c.stats);
   router.get('/', c.list);
   router.post('/', validateBody({ required: ['name'] }), c.create);
+
+  router.post('/:id/variants', validateBody({ required: ['key', 'updatedAt'] }), async (req, res, next) => {
+    try {
+      const game = await gameService.saveVariant(req.params.id, req.body);
+      res.status(201).json({ ok: true, game });
+    } catch (err) { next(err); }
+  });
 
   // ---- Community published listing (before :id so not shadowed) ----
   router.get('/published', c.listPublished);
@@ -80,7 +88,7 @@ export function gameRoutes(gameService, agentService) {
       if (!built.ok) return res.status(500).json({ ok: false, error: built.error });
       res.type('text/html; charset=utf-8').send(built.html);
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      res.status(500).json({ ok: false, error: publicError(err) });
     }
   });
 

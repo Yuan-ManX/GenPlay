@@ -123,6 +123,9 @@ export class GameStore {
       theme: data.theme || null,
       scenario: data.scenario || null,
       meta: data.meta || {},
+      ...Object.fromEntries(['assets', 'npcs', 'nodeGraph', 'scriptSections', 'scenes', 'story',
+        'audio', 'vfx', 'environment', 'quests', 'economy', 'progression', 'tutorial', 'dialogueTrees']
+        .filter(key => data[key] !== undefined).map(key => [key, data[key]])),
       runCount: 0,
       lastRun: null,
       shareCode: null,
@@ -141,6 +144,10 @@ export class GameStore {
 
   async getById(id) {
     await this.ready;
+    return this._readGame(id);
+  }
+
+  _readGame(id) {
     if (this.mode === 'sqlite') {
       const row = this.db.prepare('SELECT data FROM games WHERE id = ?').get(id);
       return row ? JSON.parse(row.data) : null;
@@ -169,10 +176,10 @@ export class GameStore {
     return games.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, limit);
   }
 
-  async update(id, patch) {
+  async update(id, patch, expectedVersion) {
     await this.ready;
-    const game = await this.getById(id);
-    if (!game) return null;
+    const game = this._readGame(id);
+    if (!game || (expectedVersion !== undefined && game.updatedAt !== expectedVersion)) return null;
     // Deep merge for config so partial config patches don't wipe sibling keys.
     // When patch._configReplace is true, the provided config REPLACES the
     // existing one entirely (used by version_history restore to roll back
@@ -190,7 +197,8 @@ export class GameStore {
       ...cleanPatch,
       config: mergedConfig,
       id,
-      updatedAt: new Date().toISOString(),
+      // Consecutive edits in the same millisecond still need distinct versions.
+      updatedAt: new Date(Math.max(Date.now(), (Date.parse(game.updatedAt) || 0) + 1)).toISOString(),
     };
     if (updated.editLog && game.editLog && updated.editLog === game.editLog) {
       // ensure we don't accidentally truncate editLog if caller omitted it
@@ -200,8 +208,11 @@ export class GameStore {
       updated.editLog = [...(game.editLog || []), { at: updated.updatedAt, patch: Object.keys(patch) }];
     }
     if (this.mode === 'sqlite') {
-      this.db.prepare('UPDATE games SET data = ?, updated_at = ? WHERE id = ?')
-        .run(JSON.stringify(updated), updated.updatedAt, id);
+      const args = [JSON.stringify(updated), updated.updatedAt, id];
+      if (expectedVersion !== undefined) args.push(expectedVersion);
+      const sql = 'UPDATE games SET data = ?, updated_at = ? WHERE id = ?'
+        + (expectedVersion === undefined ? '' : ' AND updated_at = ?');
+      if (!this.db.prepare(sql).run(...args).changes) return null;
     } else {
       this.cache.set(id, updated);
       await this.persistJson();

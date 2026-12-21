@@ -1,5 +1,6 @@
 {
   "name": "genplay-backend",
+  "private": true,
   "version": "1.0.0",
   "description": "GenPlay Backend API Service",
   "type": "module",

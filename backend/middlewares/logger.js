@@ -1,11 +1,8 @@
-/**
- * 请求日志中间件
- */
+// No raw URLs, request bodies, addresses, session identifiers or headers.
 export function requestLogger(req, res, next) {
   const start = Date.now();
   res.on('finish', () => {
-    const ms = Date.now() - start;
-    console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl} ${res.statusCode} ${ms}ms`);
+    console.log(`[request] ${req.method} ${res.statusCode} ${Date.now() - start}ms`);
   });
   next();
 }
