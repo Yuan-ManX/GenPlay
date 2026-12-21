@@ -1,0 +1,76 @@
+.weave {
+  color: var(--text-dim);
+  font-size: .8rem;
+  background: linear-gradient(150deg, #312116, var(--surface) 48%);
+  border-top: 1px solid var(--border);
+  container-type: inline-size;
+}
+.weave summary { padding: 14px; font-weight: 650; color: var(--text); cursor: pointer; }
+.weave summary span { display:inline-block; color: var(--accent); font-size: .72rem; margin-left: 6px; }
+.weave fieldset { border: 0; min-width: 0; padding: 0 14px 14px; display: grid; gap: 10px; }
+.weave strong { color: var(--text); margin-right: auto; }
+.weave svg { width: 100%; border-radius: 12px; cursor: crosshair; user-select: none; }
+.weave svg g { cursor: pointer; }
+.weave button, .weave select {
+  padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 9px;
+  background: var(--surface-3); color: var(--text); font: inherit; cursor: pointer;
+}
+.weave select { width: 100%; min-width: 0; display: block; margin-top: 3px; }
+.weave button:enabled:hover { border-color: var(--accent); }
+.weave button:disabled { opacity: .55; cursor: default; }
+.weave button.weave-save { background: var(--grad); color: var(--on-brand); font-weight: 700; padding: 10px; }
+.weave-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.weave-row input { flex: 1; min-width: 75px; width: 0; accent-color: var(--accent); }
+.weave-choices, .weave-rule { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+.weave-rule { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; align-items: end; }
+.weave [role="alert"] { color: #ffb9b9; }
+@container (min-width: 490px) {
+  .weave-choices { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
+.weave-dialog {
+  width: min(684px, 95vw); margin: auto; padding: 16px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius);
+  background: var(--bg-soft); color: var(--text-dim);
+}
+.weave-dialog::backdrop { background: #080705d9; }
+.weave-dialog footer { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; font-size: .85rem; }
+
+.preview-chapter { font-size: .78rem; color: #8bf4e6; }
+.weave input:not([type]) {
+  display: block; width: 100%; padding: 8px 10px; margin-top: 4px;
+  border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border-strong);
+  color: var(--text); font: inherit;
+}
+.weave .voyage-station {
+  display: flex; align-items: center; width: 100%; text-align: left;
+  gap: 10px; border-color: transparent; background: transparent;
+}
+.weave .voyage-station[aria-pressed=true] {
+  background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-light);
+}
+.voyage-tree { background: #10101080; border-radius: 12px; padding: 5px; }
+.weave .voyage-station svg { cursor: pointer; width: 56px; border-radius: 6px; flex-shrink: 0; }
+.voyage-station span { flex: 1; overflow-wrap: anywhere; }
+.voyage-station small { color: var(--text-dim); font-size: .72rem; display: block; }
+.weave-row button { overflow-wrap: anywhere; }
+
+.weave-event, .sailing-card {
+  display: grid; gap: 10px; padding: 10px; min-width: 0;
+  border-radius: 12px; border: 1px solid var(--border); background: var(--bg-soft);
+}
+.weave-layers { display: grid; gap: 8px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.weave-layers label, .weave-rule label { min-width: 0; }
+.sailing-card { border-color: var(--accent-border); background: linear-gradient(135deg,var(--accent-soft),var(--bg-soft) 70%); }
+.sailing-card strong, .sailing-card h4 { color: var(--accent); }
+.sailing-card .weave-row select { width: auto; margin: 0; }
+.sailing-card small { font-size: .73rem; line-height: 1.45; color: var(--text-dim); }
+.sailing-card p { margin: 0; line-height: 1.5; color: var(--text); }
+.sailing-score { display:grid; gap:12px; align-items:center; grid-template-columns: minmax(88px,35%) 1fr; overflow-wrap:anywhere; }
+.sailing-score svg { cursor: default; border: 1px solid var(--border); }
+.sailing-score h4 { margin: 3px 0; font-size: 1.05rem; }
+.sailing-score h4 small { font-weight: 500; white-space: nowrap; }
+.sailing-card .weave-save { flex: 1; }
+@container (max-width: 330px) {
+  .weave-layers { grid-template-columns: 1fr 1fr; }
+  .weave-layers label:first-child { grid-column: 1 / -1; }
+}

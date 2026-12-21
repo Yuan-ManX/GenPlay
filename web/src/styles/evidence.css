@@ -1,0 +1,22 @@
+.play-evidence {
+  margin: 10px 0; padding: 12px; font-size: .78rem; color: var(--text-dim);
+  border: 1px solid var(--border-strong); border-radius: 14px;
+  background: linear-gradient(135deg,#30271f,var(--surface));
+  font-variant-numeric: tabular-nums; overflow-x: auto;
+}
+.play-evidence header,.play-evidence footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+}
+.play-evidence strong { color: var(--text); overflow-wrap: anywhere; }
+.play-evidence table { width: 100%; margin: 9px 0; border-collapse: collapse; font-size: .75rem; }
+.play-evidence th,.play-evidence td {
+  padding: 5px 3px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border);
+}
+.play-evidence th:first-child { text-align: left; }
+.play-evidence tbody tr:last-child { color: #93f2dc; }
+.play-evidence button {
+  padding: 6px 10px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--accent-border);
+  font-size: inherit; cursor: pointer; color: var(--accent-light);
+}
+.play-evidence button:hover { border-color: var(--accent); }
+.play-evidence p { margin: 7px 0; }

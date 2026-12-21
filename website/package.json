@@ -1,5 +1,6 @@
 {
   "name": "genplay-website",
+  "private": true,
   "version": "1.0.0",
   "description": "Official website for GenPlay — AI-Native Interactive Game Agent Platform",
   "type": "module",

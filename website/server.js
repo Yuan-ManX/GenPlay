@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { extname, join, normalize } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { files } from './public-files.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const PORT = 5500;
@@ -26,13 +27,19 @@ const server = createServer(async (req, res) => {
     let urlPath = decodeURIComponent(new URL(req.url, `http://localhost:${PORT}`).pathname);
     if (urlPath === '/') urlPath = '/index.html';
 
-    // Prevent path traversal outside the website folder
-    const filePath = normalize(join(__dirname, urlPath));
-    if (!filePath.startsWith(__dirname)) {
+    const asset = files.get(urlPath.slice(1));
+    if (!asset) {
+      res.writeHead(404).end('Not found');
+      return;
+    }
+    const filePath = join(__dirname,asset);
+    if (await realpath(filePath) !== filePath) {
       res.writeHead(403).end('Forbidden');
       return;
     }
-
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'");
     const data = await readFile(filePath);
     const type = MIME[extname(filePath)] || 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': type });
@@ -43,6 +50,6 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '127.0.0.1', () => {
   console.log(`\n  GenPlay Website running at:  http://localhost:${PORT}\n`);
 });
