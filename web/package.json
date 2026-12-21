@@ -1,5 +1,6 @@
 {
   "name": "genplay-web",
+  "private": true,
   "version": "1.0.0",
   "description": "GenPlay Web Frontend - AI-native game creation & editing studio",
   "type": "module",
