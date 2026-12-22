@@ -134,6 +134,7 @@ function weaveFire(s, trigger) {
   const count = ++s.events[trigger];
   for (const rule of s.spec.rules) {
     if (rule.when !== trigger || count % (rule.every || 1)) continue;
+    s.onRule?.(rule,s.frame);
     if (rule.motion) s.rings.push({x:s.player.x,y:s.player.y,at:s.frame,motion:rule.motion});
     if (rule.voice) {
       const index = trigger === 'light' ? s.count - 1 : s.beat;
