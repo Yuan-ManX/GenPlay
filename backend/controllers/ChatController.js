@@ -7,7 +7,7 @@ export class ChatController {
   chat = async (req, res, next) => {
     try {
       const { message, sessionId, selectedGameId } = req.body;
-      const result = await this.service.chat({ sessionId, message, selectedGameId, planId:req.body.planId });
+      const result = await this.service.chat({ sessionId, message, selectedGameId, planId:req.body.planId, planEdit:req.body.planEdit });
       res.json({ ok: true, ...result });
     } catch (err) { next(err); }
   };
@@ -35,7 +35,7 @@ export class ChatController {
       res.once('close', () => controller.abort());
       const result = await this.service.chatStream({
         signal: controller.signal, selectedGameId,
-        sessionId:sid, planId:req.body.planId,
+        sessionId:sid, planId:req.body.planId, planEdit:req.body.planEdit,
         message,
         onEvent: (ev) => send(ev.type, ev.type==='tool_start' ? {type:ev.type,tool:ev.tool} : ev),
       });

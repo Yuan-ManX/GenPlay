@@ -27,9 +27,9 @@ export class AgentService {
     });
   }
 
-  async chat({ sessionId, message, selectedGameId, planId }) {
+  async chat({ sessionId, message, selectedGameId, planId, planEdit }) {
     const sid = sessionId || this.newSession();
-    const result = await this.agent.handleMessage({ sessionId: sid, message, selectedGameId, planId });
+    const result = await this.agent.handleMessage({ sessionId: sid, message, selectedGameId, planId, planEdit });
     return { ...result, sessionId: sid };
   }
 
@@ -38,9 +38,9 @@ export class AgentService {
    * onEvent callback so the SSE endpoint can push them to the frontend in
    * realtime (plan, tool_start, tool_end, reply, done).
    */
-  async chatStream({ sessionId, message, selectedGameId, onEvent, signal, planId }) {
+  async chatStream({ sessionId, message, selectedGameId, onEvent, signal, planId, planEdit }) {
     const sid = sessionId || this.newSession();
-    const result = await this.agent.handleMessage({ sessionId: sid, message, selectedGameId, onEvent, signal, planId });
+    const result = await this.agent.handleMessage({ sessionId: sid, message, selectedGameId, onEvent, signal, planId, planEdit });
     return { ...result, sessionId: sid };
   }
 

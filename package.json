@@ -1,23 +1,40 @@
 {
   "name": "genplay",
   "version": "1.0.0",
-  "description": "GenPlay - AI-Native Interactive Game Agent Platform (Full-stack)",
+  "description": "GenPlay game creation studio, agent and local API",
   "private": true,
   "type": "module",
   "scripts": {
-    "setup": "npm install && npm --prefix agent ci && npm --prefix web install && npm --prefix backend install",
-    "backend": "npm --prefix backend start",
-    "web": "npm --prefix web run dev",
-    "dev": "concurrently -n backend,web -c magenta,cyan \"npm --prefix backend start\" \"npm --prefix web run dev\"",
-    "website": "npm --prefix website start",
-    "test": "npm --prefix agent test && node --test web/src/services/api.test.js web/src/i18n/locale.test.js",
+    "setup": "npm ci",
+    "dev": "concurrently -k -n api,studio -c yellow,cyan \"npm run backend\" \"npm run web\"",
+    "backend": "node backend/server.js",
+    "backend:watch": "node --watch backend/server.js",
+    "web": "vite web",
+    "build": "vite build web",
+    "preview": "vite preview web",
+    "website": "node website/server.js",
+    "build:website": "node website/build.js",
+    "test": "node --test \"agent/**/*.test.js\" \"web/src/**/*.test.js\"",
     "release:source": "python3 scripts/package_source.py"
   },
   "devDependencies": {
-    "concurrently": "^9.0.1"
+    "concurrently": "^9.0.1",
+    "@vitejs/plugin-react": "^4.3.1",
+    "vite": "^5.4.1"
   },
   "license": "MIT",
   "engines": {
     "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "optionalDependencies": {
+    "ws": "^8.23.4"
   }
 }
