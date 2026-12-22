@@ -1,4 +1,5 @@
 import { useI18n } from '../i18n/Language.jsx';
+import DesignFields from './DesignFields.jsx';
 import { useState } from 'react';
 import '../styles/creation-plan.css';
 
@@ -27,9 +28,14 @@ export default function CreationPlan({ plan, live=false, current=true, send, sel
       {plan.steps.map((step,i) => <li key={i} data-state={step.status}>
         <span className="gp-plan-number">{step.status==='done' ? '✓' : i+1}</span>
         <div>
-          <strong>{step.text}</strong>
+          <strong>{step.action ? tr(step.text) : step.text}</strong>
+          {step.action && <DesignFields key={editing===i?'edit':'view'} action={step.action}
+            editing={controls && editing===i} cancel={()=>setEditing(null)} save={params=>{
+              const message = tr('更新第 {step} 步参数',{step:i+1});
+              send(message,plan.revision,message,{index:i,params});
+            }}/>}
           {step.detail && <div className="gp-plan-note">{step.detail}</div>}
-          {controls && editing===i && <form onSubmit={e=>{
+          {!step.action && controls && editing===i && <form onSubmit={e=>{
             e.preventDefault();
             if (text.trim()) command('把第 ' + (i+1) + ' 步改为' + text.trim());
           }}>
@@ -39,7 +45,7 @@ export default function CreationPlan({ plan, live=false, current=true, send, sel
           </form>}
         </div>
         {controls && !interrupted && step.status !== 'done' && editing!==i ?
-          <button onClick={()=>{setEditing(i);setText(step.text);}} aria-label={'修改第 '+(i+1)+' 步'}>{tr("修改")}</button>
+          <button onClick={()=>{setEditing(i);setText(step.text);}} aria-label={tr('修改第 {step} 步',{step:i+1})}>{tr("修改")}</button>
           : <small>{plan.status==='cancelled' && step.status==='pending' ? tr("已取消") : tr(marks[step.status])}</small>}
       </li>)}
     </ol>
@@ -49,7 +55,7 @@ export default function CreationPlan({ plan, live=false, current=true, send, sel
         : interrupted ? <button onClick={()=>command('查看计划')}>{tr("刷新进度")}</button>
         : plan.status==='stale' ? <button onClick={()=>command('更新计划版本')}>{tr("更新计划版本")}</button>
         : <>
-          <button className="gp-plan-go" onClick={()=>command(done ? '继续计划' : '执行计划')}>{done ? tr("继续计划") : tr("执行计划")}</button>
+          <button className="gp-plan-go" onClick={()=>command(done ? '继续计划' : '执行计划')}>{done ? tr("继续计划") : tr("开始执行")}</button>
           {done+1<plan.steps.length && <button onClick={()=>command('执行下一步')}>{tr("只做下一步")}</button>}
         </>}
       <button onClick={()=>command('取消计划')}>{tr("取消计划")}</button>

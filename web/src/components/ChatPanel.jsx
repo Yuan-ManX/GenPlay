@@ -287,7 +287,7 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
     return text;
   };
 
-  const send = async (rawText, planId, display = rawText) => {
+  const send = async (rawText, planId, display = rawText, planEdit) => {
     const text = buildMessageFor(rawText);
     if (!text.trim() || activeRequest.current) return;
     const controller = new AbortController();
@@ -308,7 +308,7 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
 
     try {
       const res = await api.chatStream(text, sessionId, {
-        signal: controller.signal, selectedGameId, planId,
+        signal: controller.signal, selectedGameId, planId, planEdit,
         onEvent: (evt) => {
           const { type, data } = evt;
           if (type === 'hello' && data?.sessionId && !sessionId) {

@@ -93,7 +93,7 @@ export default function App() {
   }
   useEffect(() => { refreshGames(); }, []);
 
-  // Cross-component side-effects: Agent -> Sidebar/Studio live sync
+  // Cross-component side-effects: Agent -> library and studio live sync
   useEffect(() => {
     const offs = [];
     offs.push(events.on('studio:trial', setTrial));
