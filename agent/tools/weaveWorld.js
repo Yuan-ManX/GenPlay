@@ -27,6 +27,13 @@ function fromBrief(brief) {
   };
 }
 
+export function weaveDesign({name,brief}) {
+  const {route,...score} = weaveConfig(fromBrief(brief));
+  return {name,brief,...score,branching:hasBranches(brief)};
+}
+
+const hasBranches = brief => /分支航路|分支剧情|多结局|多章节|branching/i.test(brief);
+
 const scoreFields = {
   motion: { type: 'string', enum: Object.keys(weaveMotion) },
   sky: { type: 'string', enum: Object.keys(weaveSkies) },
@@ -66,7 +73,7 @@ export function weaveWorldTool({ gameService }) {
     },
     async execute({ name, brief = '', sourceId, sourceVersion, voyage, branching, ...args }) {
       const weave = weaveConfig({ ...fromBrief(String(brief)), ...args });
-      const automatic = branching ?? /分支航路|分支剧情|多结局|多章节|branching/i.test(brief);
+      const automatic = branching ?? hasBranches(brief);
       const branches = voyage ?? (automatic ? Object.keys(weaveGates).map(gate => weaveBranch(weave,0,gate)) : []);
       const chapters = weaveChapters({ weave, voyage:branches });
       if (!chapters) return { ok:false, error:'航路无效。每个分支须连接已有章节，同一章的触发条件不能重复。' };
