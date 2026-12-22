@@ -19,8 +19,8 @@ async function request(path, options = {}) {
  * agent reasons (plan -> tool_start -> tool_end -> reply -> done).
  * Never replay a POST after an ambiguous disconnect. Tools may have run.
  */
-async function chatStream(message, sessionId, { onEvent, signal, selectedGameId, planId } = {}) {
-  const body = JSON.stringify({ message, sessionId, selectedGameId, planId });
+async function chatStream(message, sessionId, { onEvent, signal, selectedGameId, planId, planEdit } = {}) {
+  const body = JSON.stringify({ message, sessionId, selectedGameId, planId, planEdit });
   const res = await fetch(`${BASE}/chat/stream`, {
     method: 'POST', signal, body,
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },

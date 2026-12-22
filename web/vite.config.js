@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
 
 const studio = { host: '127.0.0.1', port: 4399, strictPort: true };
 
@@ -7,7 +8,7 @@ export default defineConfig({
   plugins: [react()],
   build: {
     rollupOptions: {
-      output: { manualChunks: { translations: ['./src/i18n/messages.js'] } },
+      output: { manualChunks: { translations: [fileURLToPath(new URL('./src/i18n/messages.js', import.meta.url))] } },
     },
   },
   preview: studio,

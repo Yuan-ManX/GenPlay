@@ -25,3 +25,17 @@
 .gp-plan .gp-plan-go { background:var(--brand); color:var(--on-brand); font-weight:700; }
 .gp-plan form,.gp-plan-actions { margin-top:7px; }
 .gp-plan input { min-width:0; width:100%; background:var(--bg); }
+.gp-design,.gp-design-rule,.gp-design-buttons { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
+.gp-design-value { display:inline-flex; flex-wrap:wrap; gap:5px; align-items:baseline; padding:3px 7px; border-radius:6px; background:#ffffff0a; font-size:12px; }
+.gp-design-rule { width:100%; border-left:2px solid var(--brand); padding-left:6px; }
+.gp-design label { flex:1 1 100px; font-size:12px; min-width:0; color:var(--text-dim); }
+.gp-design label:has(textarea),.gp-design-buttons { flex-basis:100%; }
+.gp-design :is(input,select,textarea) {
+  display:block; width:100%; min-width:0; margin-top:3px; padding:6px;
+  border-radius:7px; border:1px solid var(--border-strong);
+  font:inherit; color:var(--text); background:var(--bg); resize:vertical;
+}
+.gp-design :is(input,select,textarea):focus-visible { outline:2px solid var(--brand); }
+.gp-design-rules { width:100%; }
+.gp-design-rules > button { margin-top:6px; }
+.gp-design-rule button { align-self:end; }

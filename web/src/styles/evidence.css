@@ -20,3 +20,7 @@
 }
 .play-evidence button:hover { border-color: var(--accent); }
 .play-evidence p { margin: 7px 0; }
+.gp-rule-hits { margin:9px 0; line-height:1.6; }
+.gp-rule-hits summary { cursor:pointer; color:var(--text); }
+.gp-rule-hits > div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:3px 8px; margin:5px 0; }
+.gp-rule-idle { color:var(--accent-light); }

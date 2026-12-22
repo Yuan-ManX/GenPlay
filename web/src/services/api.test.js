@@ -39,3 +39,13 @@ test('plan revision and selected work travel with a streamed continuation', asyn
   assert.equal(events[1].data.plan.revision,'r2');
   assert.equal(result.creationPlan.revision,'r3');
 });
+
+test('structured edits preserve numbers and nested event rules in a single request',async t=>{
+  const planEdit = {index:0,params:{tempo:117,rules:[{when:'dash',then:'clear',every:2}]}};
+  t.mock.method(globalThis,'fetch',async (_,init)=>{
+    assert.deepEqual(JSON.parse(init.body),{message:'Update step 1',sessionId:'s',planId:'r1',planEdit});
+    return new Response('event: done\ndata: {"result":{"creationPlan":{"revision":"r2"}}}\n\n');
+  });
+  const result = await api.chatStream('Update step 1','s',{planId:'r1',planEdit});
+  assert.equal(result.creationPlan.revision,'r2');
+});
