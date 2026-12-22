@@ -292,25 +292,21 @@ export class TaskPlanner {
       return { name: title?.[1] || '星灯渡口', brief: message };
     }
     if (intentName === 'create_game') {
-      // Match patterns: 名叫XXX / 叫XXX / 名为XXX / 名叫"XXX" / 游戏名为XXX
-      const nameMatch = message.match(/(?:名?叫|名(?:为|是)|游戏(?:名)?(?:为|叫|是))\s*["'「]?\s*([\w\u4e00-\u9fa5][\w\u4e00-\u9fa5\s\-_·]{0,29})/);
-      let name = nameMatch ? nameMatch[1].trim() : '';
-      // Split on punctuation/whitespace first
-      name = name.split(/[，。！？、,.!?;:：；\s]/).filter(Boolean)[0] || name;
-      // Then split on compound-intent boundary markers so a name like
-      // "星海遗迹的银河恶魔城游戏并应用赛博朋克主题" truncates to "星海遗迹"
-      // when the user is chaining create + theme/scenario/snippet in one message.
-      const boundaryRe = /(并(?:且|应用|添加|加)?|然后|接着|和|与|及|以及|同时|并且|应用|添加|加上|附带|配合|再来|加上|之后|之后加|再应用|再添加|再生成|再来个|再给|再设)/;
-      const boundaryHit = name.match(boundaryRe);
-      if (boundaryHit) name = name.slice(0, boundaryHit.index).trim();
-      // Strip trailing "游戏"/"game" descriptor users commonly append to a title.
-      name = name.replace(/(?:游戏|game)$/i, '').trim();
-      // Strip trailing "的+GENRE" descriptor (e.g. "星海遗迹的银河恶魔城" -> "星海遗迹").
-      // Require the "的" marker so proper names like "跳跃冒险" keep their suffix
-      // instead of clobbering "冒险" which is part of the intended title.
-      name = name.replace(/的(?:射击|冒险|角色扮演|解谜|对战|格斗|赛车|模拟|平台跳跃?|塔防|贪吃蛇|打砖块|迷宫|节奏|肉鸽|卡牌构筑?|银河恶魔城|放置挂机?|沙盒|视觉小说|自走棋|游戏|game)$/i, '').trim();
-      // Drop a dangling trailing "的" if any remains after the strips above.
-      name = name.replace(/的$/, '').trim();
+      // A quoted title can contain spaces, conjunctions and even another
+      // genre. Keep it intact and exclude it from the genre search below.
+      const quoted = message.match(/(?:名?叫|名[为是]|游戏名?[为叫是])\s*(?:「([^」]+)」|《([^》]+)》|"([^"]+)"|'([^']+)')/u);
+      let name = quoted?.slice(1).find(Boolean)?.trim().slice(0,30);
+      if (!name) {
+        const nameMatch = message.match(/(?:名?叫|名(?:为|是)|游戏(?:名)?(?:为|叫|是))\s*["'「]?\s*([\w\u4e00-\u9fa5][\w\u4e00-\u9fa5\s\-_·]{0,29})/);
+        name = nameMatch ? nameMatch[1].trim() : '';
+        name = name.split(/[，。！？、,.!?;:：；\s]/).filter(Boolean)[0] || name;
+        const boundaryRe = /(并(?:且|应用|添加|加)?|然后|接着|和|与|及|以及|同时|并且|应用|添加|加上|附带|配合|再来|加上|之后|之后加|再应用|再添加|再生成|再来个|再给|再设)/;
+        const boundaryHit = name.match(boundaryRe);
+        if (boundaryHit) name = name.slice(0, boundaryHit.index).trim();
+        name = name.replace(/(?:游戏|game)$/i, '').trim();
+        name = name.replace(/的(?:射击|冒险|角色扮演|解谜|对战|格斗|赛车|模拟|平台跳跃?|塔防|贪吃蛇|打砖块|迷宫|节奏|肉鸽|卡牌构筑?|银河恶魔城|放置挂机?|沙盒|视觉小说|自走棋|游戏|game)$/i, '').trim();
+        name = name.replace(/的$/, '').trim();
+      }
       if (name) args.name = name;
 
       // Genre is resolved from the message with the discovered title removed.
