@@ -194,7 +194,7 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
   const labels = actionLabels;
   return (
     <div className="trial-stage" ref={stage} tabIndex={-1}>
-      <p>《{game.name}{tr("》 · 使用已保存的配置。三路共享操作和随机种子，只有")}{view?.results[0].label}{tr("不同。")}</p>
+      <p>{tr('《{name}》 · 三路共享操作和种子，只有{field}不同。',{name:game.name,field:tr(view?.results[0].label) || '…'})}</p>
       {evolution && <div className="evolution-note">
         <div className="round-picker" role="group" aria-label={tr("选择实玩回放")}>
           {evolution.rounds.map((r,i) => <button key={r.seed} aria-pressed={index === i}
@@ -223,11 +223,11 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
           const stats = evolution?.stability[r?.key];
           const recommended = !edited && !move && r && advice?.pick === r.key;
           return <article key={i} className={recommended ? 'trial-pick' : undefined}>
-            <h3><span>{r?.title}</span><b>{r?.label} {r?.value}</b></h3>
-            <canvas ref={c => { canvases.current[i] = c; }} width="640" height="400" aria-label={r?.title} />
+            <h3><span>{tr(r?.title)}</span><b>{tr(r?.label)} {r?.value}</b></h3>
+            <canvas ref={c => { canvases.current[i] = c; }} width="640" height="400" aria-label={tr(r?.title)} />
             {r && <>
               <div className="trial-stats"><strong>{r.score} {tr("分")}</strong>
-                <span>{r.status} · {(r.frame / 60).toFixed(2)} s</span></div>
+                <span>{tr(r.status)} · {(r.frame / 60).toFixed(2)} s</span></div>
               {move && !edited && i === 0 && <div className="record-result">
                 {tr("原录制")} {round.results[0].score} {tr("分 ·")} {round.results[0].status}
                 <b>{tr("试演终点")} {move.after.score} {tr("分 ·")} {move.after.status}</b>
@@ -256,7 +256,7 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
           </button>}
           <span>{tr("第")} {view.frame} {tr("帧 ·")} {(view.frame / 60).toFixed(2)} / {((live ? trialFrames : view.length) / 60).toFixed(2)} s</span>
           <button className="btn-ghost btn-sm" disabled={!view.pivot} onClick={() => controls.current.seek(view.pivot)}>
-            {view.pivot ? '首次分歧 · ' + view.pivot + ' 帧 ↗' : tr("分数与胜负一致")}
+            {view.pivot ? tr('首次分歧 · {n} 帧 ↗',{n:view.pivot}) : tr("分数与胜负一致")}
           </button>
         </div>
         <input aria-label={tr("回放帧")} type="range" min="0" max={view.length} step="1" value={view.frame}
