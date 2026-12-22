@@ -240,7 +240,7 @@ export class AgentOrchestrator {
     }
   }
 
-  async _handleMessage({ sessionId, message, context = {}, onEvent, signal, selectedGameId, planId }) {
+  async _handleMessage({ sessionId, message, context = {}, onEvent, signal, selectedGameId, planId, planEdit }) {
     const emit = typeof onEvent === 'function' ? onEvent : null;
     // Pass chat policy separately from model-supplied arguments.
     context = { ...context, chatMessage: message };
@@ -249,7 +249,7 @@ export class AgentOrchestrator {
     const focusGameId = typeof selectedGameId === 'string' && selectedGameId
       ? selectedGameId : this.detectFocusGameId(session);
 
-    const planned = await runCreationPlan(this,{sessionId,message,context,emit,signal,focusGameId,planId});
+    const planned = await runCreationPlan(this,{sessionId,message,context,emit,signal,focusGameId,planId,planEdit});
     if (planned) {
       this.pendingClarifications.delete(sessionId);
       return planned;
