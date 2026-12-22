@@ -414,3 +414,51 @@ test('GenPlay returns field feedback and accepts the corrected call on the next 
   assert.match(JSON.parse(requests[1].messages.at(-1).content).error,/duration/);
   assert.equal(result.playtest.frames,120);
 });
+
+test('localized titles keep spaces and do not change the selected game genre', () => {
+  const {planner} = createAgent({});
+  const args = planner.extractArgs('create_game','创建一个太空射击游戏，名叫「Star Breakout」，穿过陨石带');
+  assert.equal(args.name,'Star Breakout');
+  assert.equal(args.genre,'shooter');
+});
+
+test('design session corrects an incompatible mechanic and waits for review before running',async t=>{
+  const race = {name:'Overtake',genre:'racing',description:'Dodge the barriers'};
+  const requests = mockModel(t,[
+    [['propose_design',{create_game:race,tweak_params:{enemyHp:10}}]],
+    [['propose_design',{create_game:race,apply_style_theme:{theme:'sunset'},compose_music:{mood:'intense'}}]],
+  ]);
+  let game;
+  const agent = createAgent({provider,gameService:{
+    create:async data=>(game={...data,id:'race',updatedAt:'v1'}),
+    update:async (id,data)=>(game={...game,...data}),
+    getById:async id=>game?.id===id ? game : null,
+  }});
+  const send=message=>agent.handleMessage({sessionId:'design',message});
+  const draft=await send('Plan first: Create a sunset racing game with intense music');
+  assert.equal(requests.length,2);
+  assert.deepEqual(requests[0].tools.map(t=>t.function.name),['propose_design']);
+  assert.match(requests[1].messages.at(-1).content,/enemyHp/);
+  assert.equal(draft.runtime,'genplay-online');
+  assert.equal(game,undefined);
+  assert.deepEqual(draft.toolTrace,[]);
+  assert.deepEqual(draft.creationPlan.steps.map(s=>s.action.name),
+    ['create_game','apply_style_theme','compose_music','play_test']);
+  agent.provider.apiKey='';
+  const done=await send('Run plan');
+  assert.equal(done.creationPlan.status,'completed');
+  assert.equal(game.name,race.name);
+  assert.ok(game.audio.composed);
+  assert.equal(done.checks[0].after.frames>0,true);
+  assert.equal(requests.length,2);
+});
+
+test('a model outage falls back to a reviewable local draft',async t=>{
+  mockModel(t,[]);
+  const agent = createAgent({provider});
+  const draft=await agent.handleMessage({sessionId:'offline',message:'Plan first: Create a shooter'});
+  assert.match(draft.reply,/本地预览/);
+  assert.equal(draft.runtime,'genplay-local');
+  assert.deepEqual(draft.creationPlan.steps.map(s=>s.action.name),['create_game','play_test']);
+  assert.deepEqual(draft.toolTrace,[]);
+});
