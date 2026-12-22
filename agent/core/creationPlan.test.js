@@ -219,3 +219,61 @@ test('a malformed plan edit cannot fall through to direct execution',async t=>{
   assert.match((await send('创建射击游戏',button)).reply,/失效/);
   assert.deepEqual(writes,[]);
 });
+
+test('design review edits a seeded playtest and survives a restart without re-planning',async t=>{
+  const {send,restart,writes,games} = studio(t,true);
+  const preview = await send('创作计划：创建一个平台跳跃游戏，穿越浮岛，然后应用像素复古主题');
+  const {steps,revision} = preview.creationPlan;
+  assert.deepEqual(steps.map(s=>s.action.name),['create_game','apply_style_theme','play_test']);
+  assert.equal(steps[1].action.params.theme,'retro_pixel');
+  const changed = await send('Update step 3',{planId:revision,planEdit:{index:2,params:{duration:2,seed:73}}});
+  assert.notEqual(changed.creationPlan.revision,revision);
+  assert.deepEqual(writes,[]);
+  const result = await restart().send('Run plan',{planId:changed.creationPlan.revision});
+  assert.equal(result.creationPlan.status,'completed');
+  assert.equal(games.get(result.currentGameId).genre,'platformer');
+  assert.equal(result.checks[0].seed,73);
+  assert.equal(result.checks[0].duration,2);
+});
+
+test('local musical world plan turns editable event rules into a tested branching world',async t=>{
+  const {send,writes,games} = studio(t);
+  const {creationPlan} = await send('先规划创建织境「潮声」，每两次冲刺清空暗星并奏响风铃星芒，分支航路');
+  const params = creationPlan.steps[0].action.params;
+  assert.deepEqual(params.rules,[{when:'dash',then:'clear',every:2,voice:'bell',motion:'burst'}]);
+  params.rules[0].every=3;
+  await send('更新第 1 步参数',{planId:creationPlan.revision,planEdit:{index:0,params}});
+  assert.deepEqual(writes,[]);
+  const result = await send('执行计划');
+  assert.equal(result.creationPlan.status,'completed');
+  const world = games.get(result.currentGameId).config;
+  assert.equal(world.weave.rules[0].every,3);
+  assert.equal(world.voyage.length,3);
+  assert.ok(result.checks[0].routes.total>=4);
+});
+
+test('a resumed playtest distinguishes observed events from rules outside the input window',async t=>{
+  const {send} = studio(t);
+  await send('先规划创建织境「潮声」，每三次冲刺清空暗星，每七次冲刺获得护盾');
+  await send('执行下一步');
+  const result = await send('继续计划');
+  assert.equal(result.creationPlan.status,'completed');
+  const [active,idle] = result.checks[0].ruleHits;
+  assert.equal(active.firstFrame,121);
+  assert.equal(active.hits,1);
+  assert.equal(idle.firstFrame,null);
+  assert.equal(idle.hits,0);
+});
+
+test('tuning a saved work retains its last playtest conditions and compares both versions', async t=>{
+  const {send,writes}=studio(t);
+  await send('自动试玩 2 秒，种子 75',target);
+  const {creationPlan}=await send('先规划把玩家速度调到 7',target);
+  assert.deepEqual(creationPlan.steps[1].action.params,{duration:2,seed:75});
+  assert.deepEqual(writes,[]);
+  const result=await send('执行计划',target);
+  assert.equal(result.checks[0].before.frames,120);
+  assert.equal(result.checks[0].after.frames,120);
+  assert.equal(result.checks[0].seed,75);
+  assert.deepEqual(writes,['one']);
+});

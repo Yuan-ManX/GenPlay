@@ -1,0 +1,99 @@
+import { designActions, designSchema } from '../../shared/design.js';
+import { toolLabel } from '../../shared/genplay.js';
+import { getTemplate } from '../templates/gameTemplates.js';
+import { fieldError } from './actionContract.js';
+import { runSession } from './agentKernel.js';
+
+// Resolve only fields in the design vocabulary, including when resuming from disk.
+// Target identity is assigned by the plan executor after the creator approves.
+export function designAction(agent, action, index) {
+  const {name, params} = action;
+  const create = name === 'create_game' || name === 'weave_world';
+  const tool = Object.hasOwn(designActions,name) && agent.tools.get(name);
+  const problem = !tool || (create && index !== 0) ? '此步骤不可用。'
+    : fieldError(designActions[name],params)
+      || fieldError(tool.parameters,create ? params : {...params,gameId:'selected'})
+      || (!Object.keys(params).length && name === 'tweak_params' ? '请提供调整数值。' : null)
+      || (Object.values(params).some(v=>typeof v==='string' && !v.trim()) ? '请填写完整参数。' : null);
+  return {name,params:structuredClone(params),create,problem};
+}
+
+export function compileDesign(agent, proposal, game, previousTrial) {
+  const error = fieldError(designSchema,proposal);
+  if (error) return {error};
+  const {create_game:create, weave_world:weave, tweak_params:tuning} = proposal;
+  if (create && weave) return {error:'Choose only one creation tool.'};
+  if (!create && !weave && !game) return {error:'Choose create_game or weave_world to start a new game.'};
+  if (!Object.keys(proposal).length) return {error:'Include a design action.'};
+  if ((weave || (!create && game?.genre==='weave')) && proposal.apply_style_theme) return {error:'Use sky for a Weave world.'};
+  if (tuning) {
+    const config = create ? getTemplate(create.genre).config : weave ? {} : game.config;
+    for (const field of Object.keys(tuning)) {
+      const actor = field.startsWith('enemy') ? 'enemy' : 'player';
+      const key = field.replace(/^enemy/,'').toLowerCase();
+      if (field === 'difficulty' ? !config?.player && !config?.enemy : !Number.isFinite(config?.[actor]?.[key])) {
+        return {error:'Unsupported tuning field for this game. Omit ' + field};
+      }
+    }
+  }
+  const trial = !create && !weave && previousTrial?.id===game?.id ? previousTrial : null;
+  const design = {...proposal,play_test:{duration:trial?.duration ?? 5,seed:trial?.seed ?? 42,...proposal.play_test}};
+  if (design.weave_world) {
+    const world = design.weave_world;
+    design.weave_world = {sky:'tide',voice:'bell',motion:'ripple',branching:false,...world,
+      rules:world.rules.map(rule=>({every:1,...rule}))};
+  }
+  if (design.compose_music) design.compose_music = {bars:4,seed:42,...design.compose_music};
+  const steps = [];
+  for (const name of Object.keys(designActions)) {
+    if (!Object.hasOwn(design,name)) continue;
+    const action = {name,params:design[name]};
+    const {problem} = designAction(agent,action,steps.length);
+    if (problem) return {error:name + ' ' + problem};
+    steps.push({text:toolLabel(name),status:'pending',action});
+  }
+  return {steps};
+}
+
+// A dedicated review session has one virtual tool. Successful calls produce
+// a draft in memory. No studio tool, game store or recording is passed to it.
+export async function draftDesign(agent,{brief,game,previousTrial,signal,genre,theme,world}) {
+  const name = 'propose_design';
+  const schema = {name,description:'Propose one reviewable game design. Include only requested changes.',parameters:designSchema};
+  let steps, attempts = 0;
+  const tool = {...schema,label:'创作计划',async execute(_id,proposal) {
+    if ((world && !proposal.weave_world) || (genre && !proposal.create_game)) {
+      return {content:[{type:'text',text:world ? 'Use weave_world.' : 'Use create_game.'}],isError:true};
+    }
+    // A choice made in the editor wins over a guessed genre or theme.
+    if (genre) proposal.create_game.genre = genre;
+    if (theme) proposal.apply_style_theme = theme;
+    const result = compileDesign(agent,proposal,game,previousTrial);
+    steps = result.steps;
+    return {content:[{type:'text',text:result.error || 'Ready for review'}],isError:!!result.error};
+  }};
+  const focused = game ? {
+    genre:game.genre, playerFields:Object.keys(game.config?.player || {}).slice(0,16),
+    enemyFields:Object.keys(game.config?.enemy || {}).slice(0,16),
+    lastPlaytest:previousTrial?.id===game.id ? previousTrial : undefined,
+  } : null;
+  await runSession({
+    provider:agent.provider,signal,tools:[tool],schemas:()=>[schema],
+    messages:[{role:'system',content:[
+      'Call propose_design once. You are drafting, never executing. Correct a rejected proposal once.',
+      'Respect the selected genre, art style and language of the brief. Preserve the core loop in description.',
+      'Create a game if no focus or the user asks for a new one. Otherwise omit creation fields.',
+      'Use weave_world for a musical star map with event rules. Map actions to effects, sounds and motion.',
+      'Use tuning only for supported fields. Include music or theme only on request. A playtest is appended automatically.',
+      'Focused game data: ' + JSON.stringify(focused),
+    ].join('\n')},{role:'user',content:brief}],
+    canRun:()=>!signal?.aborted && !steps && attempts<2,
+    admit(calls) {
+      if (calls.length!==1 || calls[0].name!==name) return [];
+      return calls;
+    },
+    onResult(){ attempts++; },
+    finishTurn(){},
+  });
+  return steps;
+}

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { toolLabel } from '../../shared/genplay.js';
 import { MODIFYING_TOOLS } from './undoManager.js';
 import { fieldError } from './actionContract.js';
+import { weaveDesign } from '../tools/weaveWorld.js';
+import { compileDesign, designAction, draftDesign } from './designPlanner.js';
 import { createGenPlayTurn } from './genplayRuntime.js';
 
 // A resumable step has a single target. Never replay publication, deletion,
@@ -12,11 +14,12 @@ const supported = new Set([...creates, 'tweak_params','edit_config_field','apply
   'describe_game','build_playable','compose_music','configure_physics','generate_tutorial',
   'apply_scenario','balance_game','configure_presentation','compare_feel']);
 const commands = new Map([
+  ['run plan','run'],['continue plan','run'],['next step','next'],['cancel plan','cancel'],['show plan','show'],
   ['查看计划','show'],['计划进度','show'],['查看创作计划','show'],
   ['执行计划','run'],['按计划执行','run'],['继续计划','run'],['继续执行计划','run'],
   ['执行下一步','next'],['只做下一步','next'],['取消计划','cancel'],['更新计划版本','refresh'],
 ]);
-const previewPrefix = /^(?:请|帮我)?(?:先规划|只规划|先列计划|只列计划|创作计划|制定计划|预览计划|计划(?=[：:]))[，,：:\s]*/;
+const previewPrefix = /^(?:请|帮我)?(?:plan first\b|plan(?=[:：])|先に計画|먼저 계획|planificar\b|先规划|只规划|先列计划|只列计划|创作计划|制定计划|预览计划|计划(?=[：:]))[，,：:\s]*/i;
 const separators = /(?:然后|接着|最后|之后|再(?=把|将|用|调|设置|应用|自动|试玩|运行|检查|导出|给|为|生成|添加|修改)|→|->|[；;\n]|\bthen\b)(?:[，,\s]*)/i;
 
 function parseStep(agent, text, index) {
@@ -43,6 +46,49 @@ function makeStep(agent,text,i) {
     status:problem ? 'blocked' : 'pending', ...(problem ? {detail:problem} : {}) };
 }
 
+function resolveStep(agent,step,index) {
+  return step.action ? designAction(agent,step.action,index) : parseStep(agent,step.text,index);
+}
+
+async function previewDesign(agent,request,parts,first,focusGameId,previousTrial) {
+  const theme = parts.length===2 ? parseStep(agent,parts[1],1) : null;
+  // Explicit sequences keep their order and exact wording.
+  if (parts.length>1 && !(first.name==='create_game' && theme?.name==='apply_style_theme' && !theme.problem)) return {};
+  const brief = parts.join('，');
+  if (/发布|删除|分享|上线|game#|\b(?:publish|delete|share)\b/i.test(brief)) return {};
+  if (!['create_game','weave_world','tweak_params','apply_style_theme','compose_music','chat'].includes(first.name) && !first.problem) return {};
+  const requireCreation = first.create || /^(?:create|make|build|design)\b/i.test(brief);
+  const game = !requireCreation && focusGameId ? await agent.gameService?.getById(focusGameId) : null;
+  if (!requireCreation && focusGameId && !game) return {};
+  let fallback = false;
+  if (agent.provider.enabled) {
+    try {
+      const steps = await draftDesign(agent,{brief,game,previousTrial,signal:request.signal,
+        genre:first.name==='create_game' ? first.params.genre : undefined,
+        theme:theme?.params,world:first.name==='weave_world'});
+      if (steps) return {steps,game,online:true};
+    } catch {
+      // A transport failure leaves the creator with an unexecuted local preview.
+    }
+    fallback = true;
+  }
+  if (game && !first.problem && ['tweak_params','apply_style_theme'].includes(first.name)) {
+    const {steps} = compileDesign(agent,{[first.name]:first.params},game,previousTrial);
+    return {steps,game,fallback};
+  }
+  if (!first.problem && first.name==='weave_world' && !theme) {
+    const {steps} = compileDesign(agent,{weave_world:weaveDesign(first.params)});
+    return {steps,fallback};
+  }
+  const args = first.name==='create_game' ? first.params :
+    first.name==='chat' && (requireCreation || !focusGameId) ? agent.planner.extractArgs('create_game',parts[0],[]) : null;
+  if (args?.genre && (!first.problem || first.name==='chat') && !/[?？]|不要|别改|don't/i.test(brief)) {
+    const {steps} = compileDesign(agent,{create_game:args,...(theme && {apply_style_theme:theme.params})});
+    if (steps) return {steps,fallback};
+  }
+  return {fallback};
+}
+
 function bind(plan,game) {
   plan.gameId = game.id;
   plan.gameName = game.name;
@@ -57,43 +103,49 @@ function snapshot(plan) {
   return structuredClone(publicData);
 }
 
-// Re-parse the original step from memory on resume. Never trust stored executable
-// arguments or accept an edited target from the client.
+// Revalidate every step on resume. Only the server binds a plan to its target.
 export async function runCreationPlan(agent, request) {
   const {sessionId,context,signal,emit,message} = request;
   const focusGameId = message.trim().match(/\s+game#([\w-]+)$/i)?.[1] || request.focusGameId;
   const text = message.trim().replace(/\s+game#[\w-]+$/i,'').trim();
   const explicit = previewPrefix.test(text);
   const edit = text.match(/^(?:把|将)?第\s*(\d+)\s*步(?:改为|改成|换成|[：:])\s*([\s\S]+)$/);
-  const command = commands.get(text.replace(/[。！!]$/,'')) || (edit && 'edit');
+  const patch = request.planEdit;
+  const command = patch !== undefined ? 'patch' : commands.get(text.replace(/[。！!]$/,'').toLowerCase()) || (edit && 'edit');
   const parts = text.replace(previewPrefix,'').split(separators).map(p=>p.trim().replace(/[，,。]+$/,'').replace(/^(?:先|第一步[：:]?)\s*/,'')).filter(Boolean);
   if (!request.planId && !command && !explicit && (parts.length < 2 || /[?？]|能否|怎么|如何|如果|是否/.test(text))) return null;
   let plan = agent.memory.getPlan(sessionId);
   const turn = createGenPlayTurn(agent,{sessionId,context,emit,signal,focusGameId});
+  let runtime = 'genplay-local';
   const finish = reply => agent.finishMessage({ ...turn.state,sessionId,message,turn,emit,signal,
-    runtime:'genplay-local',reply,intent:{name:'creation_plan',args:{}},creationPlan:snapshot(plan) });
+    runtime,reply,intent:{name:'creation_plan',args:{}},creationPlan:snapshot(plan) });
   const checkpoint = (durable=false) => {
     plan.revision = randomUUID();
     if (agent.memory.setPlan(sessionId,plan,durable) === false) return false;
     emit?.({type:'creation_plan',plan:snapshot(plan)});
     return true;
   };
-  if (request.planId && (!command || request.planId !== plan?.revision)) {
+  if ((command==='patch' && !request.planId) || (request.planId && (!command || request.planId !== plan?.revision))) {
     return finish('旧计划已失效，请核对最新进度。');
   }
   if (!command) {
     if (!parts.length || parts.length > 12 || parts.some(p=>p.length>500)) {
       return explicit ? finish('请列出 1 至 12 步，每步最多 500 字。') : null;
     }
-    const steps = parts.map((p,i)=>makeStep(agent,p,i));
+    let steps = parts.map((p,i)=>makeStep(agent,p,i));
     if (!explicit && steps.some(s=>s.status==='blocked')) return null;
     const first = parseStep(agent,parts[0],0);
     if (!explicit && !first.create && !focusGameId) return null;
     if (plan && !['completed','cancelled'].includes(plan.status)) {
       return finish('当前计划还有未完成的步骤。可以继续计划，或先取消计划再安排新任务。');
     }
-    const target = !first.create && focusGameId;
-    const game = target && await agent.gameService?.getById(target);
+    const draft = explicit ? await previewDesign(agent,request,parts,first,focusGameId,turn.previousTrial) : {};
+    if (signal?.aborted) return finish('已停止。');
+    if (draft.online) runtime = 'genplay-online';
+    if (draft.steps) steps = draft.steps;
+    const startsNew = draft.steps ? resolveStep(agent,steps[0],0).create : first.create;
+    const target = !startsNew && focusGameId;
+    const game = target && (draft.game || await agent.gameService?.getById(target));
     if (target && !game) return finish('没有找到当前作品，请选中作品后重新规划。');
     plan = {id:randomUUID(),status:'ready',steps};
     if (game) bind(plan,game);
@@ -102,7 +154,7 @@ export async function runCreationPlan(agent, request) {
     if (explicit) {
       const blocked = steps.findIndex(s=>s.status==='blocked');
       const hint = blocked >= 0 ? '请先调整第 ' + (blocked+1) + ' 步。' : '可以修改步骤，也可以选择执行。';
-      return finish('已排好 ' + steps.length + ' 步，尚未执行。' + hint);
+      return finish((draft.fallback ? '在线规划未完成，已切换到本地预览。' : '') + '已排好 ' + steps.length + ' 步，尚未执行。' + hint);
     }
   } else {
     if (!plan) return finish('当前会话没有创作计划。试试「创作计划：创建一个射击游戏，然后自动试玩 5 秒」。');
@@ -115,6 +167,25 @@ export async function runCreationPlan(agent, request) {
       return finish('已取消剩余步骤。已完成的修改保留。');
     }
     if (plan.steps.some(s=>s.status==='running')) return finish('上次运行中断，无法确认该步是否已写入。请核对作品，取消计划后重新安排剩余步骤。');
+    if (command === 'patch') {
+      const i = patch?.index;
+      const step = Number.isInteger(i) && plan.steps[i];
+      if (!step?.action || step.status==='done') return finish('只能调整待执行的设计参数。');
+      const action = {name:step.action.name,params:patch.params};
+      const {problem} = designAction(agent,action,i);
+      if (problem) return finish('请检查参数。' + problem);
+      // Recheck dependent tuning if a genre or actor field changes.
+      if (plan.steps.every(s=>s.action)) {
+        const proposal = Object.fromEntries(plan.steps.map((s,j)=>[s.action.name,i===j ? action.params : s.action.params]));
+        const game = plan.gameId && await agent.gameService.getById(plan.gameId);
+        const {error} = compileDesign(agent,proposal,game);
+        if (error) return finish('新参数与计划不兼容，请检查玩法类型和调参数值。');
+      }
+      plan.steps[i] = {text:toolLabel(action.name),status:'pending',action};
+      if (plan.status!=='stale') plan.status='ready';
+      checkpoint();
+      return finish('已更新第 ' + (i+1) + ' 步的参数，尚未执行。');
+    }
     if (command === 'edit') {
       const i = Number(edit[1])-1;
       if (!plan.steps[i] || ['done','running'].includes(plan.steps[i].status)) return finish('只能调整未执行或失败的步骤。');
@@ -130,7 +201,7 @@ export async function runCreationPlan(agent, request) {
   }
   const next = plan.steps.findIndex(s=>s.status!=='done');
   if (next < 0) return finish(progress(plan));
-  const first = parseStep(agent,plan.steps[next].text,next);
+  const first = resolveStep(agent,plan.steps[next],next);
   if (first.problem) return finish('第 ' + (next+1) + ' 步需要调整。' + first.problem);
   if (plan.gameId && focusGameId && focusGameId !== plan.gameId) {
     return finish('计划属于《' + plan.gameName + '》，请先切回该作品。');
@@ -155,7 +226,7 @@ export async function runCreationPlan(agent, request) {
   } else if (command === 'refresh') return finish('计划将新建作品，目前无需更新版本。');
 
   const end = Math.min(plan.steps.length,next+(command==='next' ? 1 : agent.maxSteps));
-  const batch = plan.steps.slice(next,end).map((step,i)=>parseStep(agent,step.text,next+i));
+  const batch = plan.steps.slice(next,end).map((step,i)=>resolveStep(agent,step,next+i));
   const bad = batch.findIndex(step=>step.problem);
   if (bad >= 0) return finish('第 ' + (next+bad+1) + ' 步需要调整。' + batch[bad].problem);
   emit?.({type:'plan',tools:batch.map(s=>s.name)});
@@ -165,7 +236,7 @@ export async function runCreationPlan(agent, request) {
     const {name,params,create} = action;
     if (!create) {
       params.gameId = plan.gameId;
-      context.planTarget = {id:plan.gameId,version:plan.version};
+      context.planTarget = {id:plan.gameId,name:plan.gameName,version:plan.version};
     }
     plan.status = 'running';
     Object.assign(step,{status:'running',detail:''});
@@ -174,8 +245,12 @@ export async function runCreationPlan(agent, request) {
       step.detail = '未能保存进度，已暂停。请检查存储后再继续。';
       break;
     }
-    const result = await turn.call(name,params);
-    delete context.planTarget;
+    let result;
+    try {
+      result = await turn.call(name,params);
+    } finally {
+      delete context.planTarget;
+    }
     const status = result.ok ? 'done' : 'failed';
     step.status = status;
     step.detail = String(result.error || result.summary || '').slice(0,180);
