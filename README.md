@@ -1,122 +1,91 @@
-
 <div align="center">
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/GenPlay-dark.svg">
-  <img src="assets/GenPlay.svg" alt="GenPlay" width="420">
+  <img src="assets/GenPlay.svg" alt="GenPlay" width="320">
 </picture>
 
-# GenPlay
+**Describe a game. Play a round. Turn that round into the next level.**
 
-**AI-Native Interactive Game Agent Platform**
+English · [简体中文](README_CN.md)
 
-> Describe the first version. Play your way to the next.
-
-
-[GenPlay](#what-is-genplay) · [Weave](#weave) · [One Run, Three Ways](#one-run-three-ways) · [Getting Started](#getting-started) · [Runtime](docs/agent-runtime.md)
-
-#### [English](./README.md) | [中文文档](./README_CN.md)
+[Quick start](#quick-start) · [Try the demo](#one-run-three-ships) · [Weave](#weave-a-world) · [Development](#development) · [MIT](LICENSE)
 
 </div>
 
+GenPlay is an open-source game studio that runs on your computer. Build a playable draft with GenPlay Agent, replay your inputs across different settings, and export your favorite version as a single HTML file.
 
+![GenPlay Studio with a space shooter prompt and a gallery of playable starting points](assets/home-en.jpg)
 
-## What is GenPlay?
+## Quick start
 
-GenPlay is a game studio where you can design by playing. Describe a game to the agent, try it on the canvas, then tune it with your own inputs. The studio includes 20 preset games, a programmable Weave mode, conversational editing, snapshots, automated playtests and single-file HTML export.
+Install **Node.js 22.19.0 or newer** with npm. The built-in planner and game engines work without a model key.
 
-## Plan a playable draft
-
-Select **规划一款游戏** in chat to preview a four-step creation plan. Edit the third step to read **把玩家速度改为 7，敌人速度改为 2** to set player and enemy speed independently. Choose **只做下一步** to create a draft. Reopen the conversation in **历史会话** and select **继续计划** to apply the theme, adjust movement and compare scores with the same inputs. Send **回顾上次创作** to review the last actions and their measured duration.
-
-## Weave
-
-**Your route becomes the score for the next level.**
-
-1. Ask the agent to “create a branching Weave world” or choose **创作织境**. Click stars to sail toward them. Rescue the little white light and finish the round to gain a companion on your next trip.
-2. Choose **用本局路线和规则** under the preview. Move a star higher to raise its pitch, choose a sky, animation and instrument, then combine triggers with effects. Try clearing hazards every four beats.
-3. Choose **从本章开始试演** to try the score without recording progress. Save it as a separate draft when ready. You can also turn movement from games like Snake into a new score.
-
-The first harbor has three exits. Finish normally to play a reversed melody, touch the white beacon before winning to collect echoes across the islands, or survive 20 seconds in a sheltered bay after a loss. Select any chapter to add a branch. A game can contain up to nine chapters.
-
-Progress stays in this browser per game. After three wins the lighthouse clears hazards every eight beats. Sharing a game or exporting its HTML carries the design without the player's history.
-
-## One Run, Three Ways
-
-**Would a faster ship dodge the enemy or overshoot the target?**
-
-1. Create a shooter in the studio and save it.
-2. Ask the agent to “compare feel” or select **一局三变** beside the preview. The same inputs now drive three ships at different speeds.
-3. Jump to the first scoring difference, rewind a few frames and take control. Try releasing the arrow key a little earlier.
-4. Save your favorite version as a new draft. The original stays in your library.
-
-With the default shooter and seed 42, two ships score by frame 104. The fastest one misses. Rewind and see if you can change that.
-
-### Test three paths
-
-Select **录一局** to record a run with the keyboard or on-screen controls. Choose **用这局进化** to try eight settings. Record up to two more runs with different movement patterns. GenPlay selects one pair of settings across all recordings and replays each run alongside the original. Ask **回顾三局** in the same chat to see which runs improved, tied or regressed.
-
-The ten-second comparison changes one parameter at a time. It supports shooters, collection adventures, platformers, racing, brick breakers and Snake.
-
-### One move apart
-
-**Could you land that shot without changing the ship’s speed?** GenPlay Agent replays your recording with the original settings and seed, changing one action at a time. If a move helps, choose **试这一招** to watch it, then **回到出招前** to take control just before the move. You can restore your recording at any time.
-
-Ask **下一局怎么试** in the same chat. If none of the tested moves helped, the agent says so and suggests an experiment for the next run.
-
-### Echo Voyage
-
-**Which note holds the move that changed your score?**
-
-1. Record one to three runs of at least a second each. After comparing the runs, select **试演回声航路**.
-2. Each recording becomes a chapter. Direction shapes pitch and the rhythm of your inputs sets the tempo. Light the stars in sequence to sail to the next chapter.
-3. When GenPlay Agent finds a better move, touch the white beacon before finishing that chapter. Follow the new branch to hear the change marked in gold on the score.
-4. Choose **另存并打开航路** to open a separate draft in Weave and edit its sounds, animation and rules.
-
-To reopen the latest score, select the original in the same chat and type **Echo Voyage**. Record again after editing the original, resetting the session or restarting the service.
-
-## Getting Started
-
-GenPlay is engineered as a **full-stack, modular architecture** — three layers work together as one seamless system.
-
-```
-GenPlay/
-├── agent/       # Agent 智能体核心层（编排/上下文/任务拆解/工具链）
-├── backend/     # 后端 API 服务层（端口 7500）
-├── web/         # Web 前端交互层（端口 4399）
-└── website/     # 官方展示站（端口 5500，独立）
-```
-
-### One-Click Startup
-
-```bash
-# Run from the extracted project root
-
-# Node.js >= 22.19.0 (root + agent + web + backend)
+```sh
+git clone https://github.com/Yuan-ManX/GenPlay.git
+cd GenPlay
 npm run setup
-
-# start backend (7500) + web (4399) together
 npm run dev
 ```
 
-- **Web Frontend** → http://localhost:4399
-- **Backend API** → http://localhost:7500
+Open [GenPlay Studio](http://localhost:4399). If you downloaded the source archive, run the last two commands from the extracted folder.
 
-GenPlay Agent plans, edits and playtests locally by default. Configure `GENPLAY_MODEL_KEY`, `GENPLAY_MODEL_URL` and `GENPLAY_MODEL` on the server for online planning.
+The interface starts in English. Use the globe menu for 简体中文, 日本語, 한국어 or Español.
 
-Create a shooter and change the player speed in chat. The playtest card compares scores and the first scoring frame using the same inputs. You can repeat the test on the latest saved version. See [runtime notes](docs/agent-runtime.md).
+## One run, three ships
 
-### Run Layers Individually
+**Does a faster ship help you land the first shot?** Try this with the built-in replay.
 
-```bash
-npm run backend   # 仅启动后端 (7500)
-npm run web       # 仅启动前端 (4399)
-npm run website   # 仅启动官方展示站 (5500)
-```
+1. Select **Space shooter** on the home screen and press **Enter**.
+2. Choose **Try 3 variants** above the preview. All three ships receive the same inputs and random seed. Only movement speed changes.
+3. Select **First difference**. In the default setup with seed 42, the original and slower ships score 10 points by frame 104. The fastest ship misses.
+4. Rewind a few frames, choose **Play from here**, and release the movement key earlier. Save a variant as a new draft to keep the original.
 
+![Frame 104 of the same replay at speeds 4.6, 3.22 and 5.98, with scores of 10, 10 and 0](assets/trial-en.png)
 
-## License
+To use your own inputs, choose **Record** and then **Evolve this run**. GenPlay tests eight settings and selects two variants to compare with the original. Add up to two more runs to see where the same change helps or hurts.
 
-GenPlay is licensed under the MIT License. See [LICENSE](./LICENSE) for details.
+Replay comparisons support shooters, collection adventures, platformers, racing, brick breakers and Snake. Each run lasts up to ten seconds.
 
-See [deployment and data handling](SECURITY.md).
+## Weave a world
+
+Type `create a branching Weave world` in studio chat. Click stars to sail between them. Touch the white beacon before finishing to discover a different route.
+
+| Try this | What changes |
+| --- | --- |
+| Move a star higher on the map | Its note rises in pitch. The route doubles as a score. |
+| Set a dash rule to trigger every two dashes | Clear hazards, sound a bass note and trigger a burst together. |
+| Finish a chapter and choose **Try chapter** | Preview a new route shaped by your dashes, hits and results. **Add to map** keeps it editable. |
+| Choose **Remember run** | Keep up to six summaries per game in this browser. **Forget run** removes a summary. |
+
+You can also turn a recorded run into music. Record at least one second, evolve the run and choose **Preview voyage**. Each recording becomes a chapter. Save the voyage as a separate Weave draft to edit its notes, rules and branches.
+
+## Working with GenPlay Agent
+
+- **Plan before building.** Choose **Plan first** and enter `Create a branching Weave world`. Change a rule to clear dark stars every third dash, then run the plan. The playtest shows how often the rule fired and the first frame it triggered. Resume unfinished plans from chat history.
+- **Check an edit.** Gameplay changes trigger a local engine simulation. Compare the score, first scoring frame and time survived under matching inputs. These runs measure behavior. You decide how the controls feel.
+- **Choose a model.** Local mode uses built-in commands and 20 game presets plus Weave. For open-ended planning, set `GENPLAY_MODEL_KEY`, `GENPLAY_MODEL_URL` and `GENPLAY_MODEL` in the backend environment before starting. The URL should include the API version, such as `/v1`. The server appends `/chat/completions`.
+
+Online requests can include chat history, game settings and tool results. Keep keys on the server. The local studio is designed for one trusted user. Read the [deployment notes](SECURITY.md) before exposing it to a network.
+
+## Development
+
+Run all commands from the repository root. One manifest and lockfile cover the studio, agent, API and website.
+
+| Command | Purpose |
+| --- | --- |
+| `npm run setup` | Install locked dependencies with `npm ci` |
+| `npm run dev` | Start the studio on 4399 and the API on 7500 |
+| `npm run web` · `npm run backend` | Start either service independently |
+| `npm test` | Run agent, gameplay, streaming and localization tests |
+| `npm run build` · `npm run preview` | Build and preview the studio with the API running |
+| `npm run website` · `npm run build:website` | Serve the public site on 5500 or build it into `public/` |
+| `npm run release:source` | Create a source archive from a Git checkout with Python 3 |
+
+Start with the [agent runtime](agent/core/genplayRuntime.js), [game engines](web/src/gameplay/registry.js), or [HTML exporter](agent/export/playableBuilder.js). The [detailed runtime guide](docs/agent-runtime.md) is in Chinese.
+
+## Contributing
+
+For gameplay changes, include the game type, seed, inputs and expected outcome so others can replay the same moment. Run `npm test` and `npm run build` before submitting a pull request.
+
+GenPlay is available under the [MIT License](LICENSE).
