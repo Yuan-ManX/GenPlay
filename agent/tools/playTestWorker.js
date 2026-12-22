@@ -22,6 +22,18 @@ Date.now = () => seed + Math.floor(performance.now());
 
 const engine = getEngine(genre);
 const state = engine.init({ width: 640, height: 400 }, config);
+// Observe only the main run. Separate route probes have their own clocks.
+const rules = new Map();
+if (genre === 'weave') {
+  for (const rule of state.spec.rules) {
+    rules.set(rule,{...rule,hits:0,firstFrame:null});
+  }
+  state.onRule = (rule,at) => {
+    const row = rules.get(rule);
+    row.hits++;
+    row.firstFrame ??= at;
+  };
+}
 const events = [{ frame, type: 'init', genre }];
 const issues = [];
 const directions = ['right', 'down', 'left', 'up'];
@@ -36,6 +48,8 @@ while (frame < Math.round(duration * 60)) {
   for (const key of ['shoot', 'attack', 'jump', 'confirm', 'next', 'start']) {
     if (actions.has(key)) input[key] = key === 'shoot' || frame % 30 === 1;
   }
+  // Dashing needs a release between presses. Holding shoot only fires once.
+  if (genre === 'weave') input.shoot = frame % 60 === 1;
   if (frame % 24 === 1) events.push({ frame, type: 'input', direction: dir });
   if (engine.onPointer && frame % 45 === 0) {
     const x = pointer(640), y = pointer(400);
@@ -77,6 +91,7 @@ if (genre === 'weave' && config.voyage?.length) {
   }
 }
 parentPort.postMessage({
+  ...(rules.size ? {ruleHits:[...rules.values()]} : {}),
   ...(voyage.length ? { voyage } : {}),
   genre, seed, duration, firstScoreFrame, frames: frame, outcome, hint: engine.hint, score,
   deaths: outcome === 'over' ? 1 : 0, issues, events: events.slice(-50), eventCount: events.length,

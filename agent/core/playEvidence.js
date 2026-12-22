@@ -57,18 +57,18 @@ export function playEvidence(history = []) {
     pending.set(id, { name:game?.name || before?.name || id, before:first.get(id) });
     checks.delete(id);
   }
-  async function tested(args, result, signal, remember) {
+  async function tested(args, result, signal, remember, planned) {
     const id = result.gameId || args.gameId;
     const change = pending.get(id);
     if (!Number.isFinite(result.frames)) return;
     if (remember && result.ok && id) {
       trials.set(id,{id,seed:result.seed,duration:result.duration,...metrics(result)});
     }
-    if (!change) return;
+    if (!change && !planned && !result.ruleHits) return;
     pending.delete(id);
-    const check = { id, name:change.name, seed:result.seed, duration:result.duration,
+    const check = { id, name:change?.name ?? planned?.name ?? id, seed:result.seed, duration:result.duration,
       after:metrics(result), summary:result.summary, issues:result.issues.slice(0,5) };
-    if (change.before && !signal?.aborted) {
+    if (change?.before && !signal?.aborted) {
       try {
         const base = await checkGameplay(change.before,result.duration,result.seed);
         check.before = metrics(base);
@@ -78,6 +78,7 @@ export function playEvidence(history = []) {
         check.summary += '。原版未完成试玩，无法比较';
       }
     }
+    if (result.ruleHits) check.ruleHits = result.ruleHits;
     if (result.voyage) check.routes = { reached:result.voyage.filter(v=>v.reached).length,total:result.voyage.length };
     checks.set(id,check);
     result.summary = check.summary;
