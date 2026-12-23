@@ -1,3 +1,4 @@
+import { rehearseWorld } from '../core/worldDirector.js';
 import { probeVoyage } from '../core/probeVoyage.js';
 // Only this short-lived worker uses a virtual clock and seeded randomness.
 import { parentPort, workerData } from 'node:worker_threads';
@@ -90,7 +91,10 @@ if (genre === 'weave' && config.voyage?.length) {
     }
   }
 }
+const testMemory = genre === 'weave' && outcome !== 'invalid' &&
+  state.chapters.some(c=>c.spec.rules.some(r=>r.remember || r.requires));
 parentPort.postMessage({
+  ...(testMemory ? {returnTrial:rehearseWorld(config)} : {}),
   ...(rules.size ? {ruleHits:[...rules.values()]} : {}),
   ...(voyage.length ? { voyage } : {}),
   genre, seed, duration, firstScoreFrame, frames: frame, outcome, hint: engine.hint, score,

@@ -66,6 +66,7 @@ export async function testSnapshot(game, duration, seed, gameId = game.id) {
     ok: outcome !== 'invalid', gameId, ...report,
     summary: `引擎试玩 ${frames} 帧，${status}，得分 ${score}，发现 ${issues.length} 项问题` +
       (report.ruleHits ? `。固定输入触发 ${report.ruleHits.filter(r=>r.hits).length}/${report.ruleHits.length} 条规则` : '') +
+      (report.returnTrial ? `。独立双局试演中，第二局触发 ${report.returnTrial[1]?.unlocked.length ?? 0} 种记忆` : '') +
       (report.voyage ? `。航路试演 ${report.voyage.filter(v=>v.reached).length}/${report.voyage.length} 次按预期归港` : ''),
     editorActions: [{ type: 'studio:show-playtest', gameId, payload: report }],
   };
