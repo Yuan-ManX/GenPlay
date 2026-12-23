@@ -109,7 +109,7 @@ const SAFE_JSON = (value) => JSON.stringify(value)
 function readPalette(theme) {
   const palette = Array.isArray(theme?.palette) ? theme.palette.filter(Boolean) : [];
   if (palette.length >= 3) return palette;
-  return ['#6d28d9', '#a78bfa', '#facc15', '#0b1020'];
+  return ['#fa7020', '#ff9341', '#ffcf73', '#0b1020'];
 }
 
 /**
@@ -127,6 +127,7 @@ export async function buildPlayableHtml(game) {
   let helperSrc;
   let audioSrc;
   let progressSrc;
+  let art = '';
   try {
     [engineSrc, helperSrc, audioSrc, progressSrc] = await Promise.all([
       readFile(path.join(GAMEPLAY_DIR, moduleFile), 'utf8'),
@@ -134,6 +135,9 @@ export async function buildPlayableHtml(game) {
       readFile(path.join(GAMEPLAY_DIR, 'audio.js'), 'utf8'),
       readFile(path.join(GAMEPLAY_DIR, 'progress.js'), 'utf8'),
     ]);
+    if (/from ['"]\.\/arcade\.js['"]/.test(engineSrc)) {
+      art = toScriptScope(await readFile(path.join(GAMEPLAY_DIR, 'arcade.js'), 'utf8'), 'arcade');
+    }
   } catch (err) {
     return { ok: false, error: '无法读取玩法资源。' };
   }
@@ -143,7 +147,7 @@ export async function buildPlayableHtml(game) {
     toScriptScope(audioSrc, 'audio'),
     toScriptScope(progressSrc, 'progress'),
   ].join('\n');
-  const engine = toScriptScope(engineSrc, engineName);
+  const engine = art + '\n' + toScriptScope(engineSrc, engineName);
   const palette = readPalette(game.theme);
   const title = String(game.name || 'GenPlay 游戏');
   const label = GENRE_LABELS[genre] || genre;
@@ -187,14 +191,14 @@ export async function buildPlayableHtml(game) {
   html, body { margin: 0; height: 100%; }
   body {
     display: grid; place-items: center; padding: 18px;
-    background: radial-gradient(120% 120% at 15% 0%, rgba(109,40,217,0.35), transparent 55%),
-                radial-gradient(120% 120% at 90% 100%, rgba(250,204,21,0.20), transparent 50%),
+    background: radial-gradient(120% 120% at 15% 0%, rgba(41,109,139,0.29), transparent 55%),
+                radial-gradient(120% 120% at 90% 100%, rgba(248,119,32,0.15), transparent 50%),
                 #05060d;
     color: var(--gp-ink);
     font-family: ui-sans-serif, -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   }
   .gp-shell {
-    width: min(760px, 100%);
+    width: min(1000px, 100%, max(340px, calc((100dvh - 160px) * 1.6 + 34px)));
     border-radius: 22px; padding: 16px;
     background: linear-gradient(160deg, rgba(255,255,255,0.08), rgba(255,255,255,0.02));
     border: 1px solid rgba(255,255,255,0.12);
@@ -228,14 +232,26 @@ export async function buildPlayableHtml(game) {
     color: var(--gp-ink); border-radius: 12px; padding: 8px 14px; font-size: 0.8rem; font-weight: 600;
   }
   .gp-btn:active { transform: translateY(1px); }
-  .gp-pad { display: grid; grid-template-columns: repeat(3, 52px); gap: 8px; justify-content: center; margin: 14px auto 2px; }
+  .gp-pad { display: grid; gap: 8px; justify-content: center; margin: 14px auto 2px; }
   .gp-pad button {
-    width: 52px; height: 52px; border-radius: 14px; font-size: 1.1rem;
+    width: 100%; height: 52px; border-radius: 14px; font-size: 1.1rem;
     border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: var(--gp-ink);
-    touch-action: manipulation; user-select: none;
+    touch-action: none; user-select: none;
   }
   .gp-pad button:active { background: rgba(255,255,255,0.18); }
-  .gp-pad .gp-pad-action { grid-column: 2; }
+  .gp-pad {
+    width:min(93%,420px);
+    grid-template-columns: repeat(3,clamp(42px,13vw,56px)) minmax(0,1fr) 72px;
+    grid-template-areas: ". up . . action" "left down right . action";
+    align-items:center;
+  }
+  .gp-pad [data-key="up"] { grid-area:up; }
+  .gp-pad [data-key="down"] { grid-area:down; }
+  .gp-pad [data-key="left"] { grid-area:left; }
+  .gp-pad [data-key="right"] { grid-area:right; }
+  .gp-pad [data-key="action"] { grid-area:action; height:72px; border-radius:50%; background:#ff852d; color:#1e1006; font-weight:800; }
+  .gp-pad [data-key="action"]:active { background:#ffb15e; }
+  .gp-pad.horizontal { grid-template-areas:"left right . . action"; }
   .gp-pad.gp-pad-off { display: none !important; }
   .gp-pad.gp-pad-on { display: grid !important; }
   .gp-best b { color: #fbbf24; }
@@ -245,7 +261,23 @@ export async function buildPlayableHtml(game) {
     border-radius: 999px; font-size: 0.74rem; font-weight: 600; color: #fde68a;
     background: rgba(251,191,36,0.16); border: 1px solid rgba(251,191,36,0.32);
   }
-  @media (min-width: 720px) { .gp-pad { display: none; } }
+  @media (min-width: 720px) and (pointer:fine) { .gp-pad { display: none; } }
+  @media (max-width: 620px) {
+    body { padding: 4px; }
+    .gp-shell { padding: 6px; }
+    .gp-head { padding: 6px; }
+    .gp-hint { order: 2; flex-basis: 100%; }
+  }
+  @media (orientation:landscape) and (max-height:530px) {
+    body { padding:0; }
+    .gp-shell { padding:0; width:min(100%,160dvh); }
+    .gp-head,.gp-pad,.gp-foot { display:none; }
+    .gp-shell:has(.gp-paused) .gp-foot { display:flex; position:absolute; inset:0; justify-content:center; align-content:center; background:#070c1cde; }
+    .gp-shell:has(.gp-paused) .gp-hint {display:none;}
+    .gp-pad { position:absolute; bottom:4px; left:4%; width:92%; opacity:.62; }
+    .gp-shell { position:relative; }
+    @media (pointer:coarse) { .gp-shell:not(.gp-drag) .gp-pad { display:grid; } }
+  }
 </style>
 </head>
 <body>
@@ -266,6 +298,8 @@ export async function buildPlayableHtml(game) {
     <span class="gp-score">得分 <b id="gp-score">0</b></span>
     <span class="gp-score gp-best" id="gp-best-wrap" hidden>最佳 <b id="gp-best">0</b></span>
     <span class="gp-hint" id="gp-hint"></span>
+    <button class="gp-btn" id="gp-mute">静音</button>
+    <button class="gp-btn" id="gp-pause">暂停</button>
     <button class="gp-btn" id="gp-restart">重新开始</button>
   </div>
   <div class="gp-toasts" id="gp-toasts"></div>
@@ -286,14 +320,34 @@ ${engine}
 (function () {
   var GAME = ${SAFE_JSON(payload)};
   var engine = ${engineName};
-  var canvas = document.getElementById('gp-canvas');
-  var ctx = canvas.getContext('2d');
-  var W = canvas.width = 640;
-  var H = canvas.height = 400;
+  var surface = document.getElementById('gp-canvas');
+  var ctx = surface.getContext('2d');
+  var canvas = setupPlayfield(surface,engine);
+  var W = canvas.width, H = canvas.height;
   var keysDown = new Set();
+  var taps = new Set();
   var state = null;
   var over = false;
   var paused = false;
+  var manualPause = false;
+  var pauseButton = document.getElementById('gp-pause');
+  var muteButton = document.getElementById('gp-mute');
+  function syncPause() {
+    paused = document.hidden || manualPause;
+    pauseButton.classList.toggle('gp-paused',manualPause);
+    pauseButton.textContent = manualPause ? '继续' : '暂停';
+    keysDown.clear(); taps.clear();
+    last = performance.now();
+    AUDIO.setMuted(paused || muted);
+  }
+  pauseButton.onclick = function () { manualPause = !manualPause; syncPause(); surface.focus(); };
+  muteButton.onclick = function () {
+    muted = !muted;
+    muteButton.textContent = muted ? '开启声音' : '静音';
+    AUDIO.unlock();
+    syncPause();
+    surface.focus();
+  };
   var prevScore = 0;
   var lastPickupAt = 0;
   var last = performance.now();
@@ -304,13 +358,20 @@ ${engine}
   var overSub = document.getElementById('gp-over-sub');
   var hintEl = document.getElementById('gp-hint');
 
-  hintEl.textContent = GAME.hint || '';
+  var touchHint = {
+    platformer:'按住方向键移动，连按两次跳跃。落在旗点可从那里重试。',
+    shooter:'拖动飞行，擦弹蓄能。点脉冲清屏，击破母舰后点选改装。',
+    adventure:'拖动移动，点冲刺穿越守卫。集齐水晶后进入传送门。'
+  };
+  hintEl.textContent = (matchMedia('(pointer: coarse)').matches && touchHint[GAME.genre]) || GAME.hint || '';
 
   // Immersive runtime: soundtrack, SFX, presentation prefs and achievements.
   var PRES = (GAME.config && GAME.config.presentation) || {};
   var AUDIO = createAudioRuntime();
   AUDIO.setVolume(PRES.volume === undefined ? 0.7 : PRES.volume);
-  AUDIO.setMuted(!!PRES.muted);
+  var muted = !!PRES.muted;
+  muteButton.textContent = muted ? '开启声音' : '静音';
+  AUDIO.setMuted(muted);
   var TRACK = pickTrackForGenre(GAME.audio || [], GAME.genre);
   var bestWrap = document.getElementById('gp-best-wrap');
   var bestEl = document.getElementById('gp-best');
@@ -324,6 +385,14 @@ ${engine}
   var controlsCfg = (GAME.config && GAME.config.controls) || {};
   var padEl = document.getElementById('gp-pad');
   if (padEl) {
+    if (engine.drag) padEl.parentNode.classList.add('gp-drag');
+    if (engine.actionLabel) padEl.querySelector('[data-key="action"]').textContent = engine.actionLabel;
+    if (GAME.genre === 'platformer') {
+      padEl.querySelector('[data-key="action"]').textContent = '跳';
+      padEl.querySelector('[data-key="up"]').hidden = true;
+      padEl.querySelector('[data-key="down"]').hidden = true;
+      padEl.classList.add('horizontal');
+    }
     if (controlsCfg.touchPad === false) padEl.className = 'gp-pad gp-pad-off';
     else if (controlsCfg.touchPad === true) padEl.className = 'gp-pad gp-pad-on';
   }
@@ -383,8 +452,9 @@ ${engine}
     var actions = Object.keys(KEYMAP);
     for (var i = 0; i < actions.length; i++) {
       var action = KEYMAP[actions[i]];
-      if (keysDown.has(action) || padActions.has(action)) input[action] = true;
+      if (keysDown.has(action) || taps.has(action) || padActions.has(action)) input[action] = true;
     }
+    taps.clear();
     return input;
   }
 
@@ -396,6 +466,8 @@ ${engine}
   }
 
   function reset() {
+    manualPause = false;
+    syncPause();
     state = engine.init(canvas, GAME.config || {}, GAME.id, state);
     over = false;
     acc = 0;
@@ -409,7 +481,7 @@ ${engine}
     AUDIO.unlock();
     if (TRACK) AUDIO.playTrack(TRACK, { loop: true });
     else AUDIO.playSfx('onButton');
-    canvas.focus();
+    surface.focus();
   }
 
   function finish() {
@@ -454,7 +526,7 @@ ${engine}
         var step = 1 / 60;
         while (acc >= step) {
           engine.update(state, readInput());
-          if (engine.audio) engine.audio(state, AUDIO);
+          if (engine.audio) engine.audio(state, AUDIO, TRACK);
           acc -= step;
         }
       }
@@ -480,16 +552,22 @@ ${engine}
   }
 
   window.addEventListener('keydown', function (event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === 'KeyP' && !event.repeat && !KEYMAP[event.key]) { pauseButton.click(); return; }
     var action = KEYMAP[event.key];
     if (!action) return;
     event.preventDefault();
     AUDIO.unlock();
-    if (action === 'jump') AUDIO.playSfx('onJump');
-    else if (action === 'shoot') AUDIO.playSfx('onShoot');
-    if ((action === 'shoot' || action === 'confirm' || action === 'reset') && over) {
+    if (!event.repeat && !engine.audio) {
+      if (action === 'jump') AUDIO.playSfx('onJump');
+      else if (action === 'shoot') AUDIO.playSfx('onShoot');
+    }
+    if ((action === 'shoot' || action === 'confirm' || action === 'reset' || action === 'jump') && over && !event.repeat) {
       reset();
       return;
     }
+    if (paused) return;
+    if (!event.repeat && engine.resolution) taps.add(action);
     keysDown.add(action);
   });
   window.addEventListener('keyup', function (event) {
@@ -498,20 +576,10 @@ ${engine}
     keysDown.delete(action);
   });
 
-  canvas.addEventListener('click', function (event) {
-    if (!engine.onPointer || !state) return;
-    var rect = canvas.getBoundingClientRect();
-    var x = (event.clientX - rect.left) * (W / rect.width);
-    var y = (event.clientY - rect.top) * (H / rect.height);
-    engine.onPointer(state, x, y, false);
-  });
-  canvas.addEventListener('contextmenu', function (event) {
-    event.preventDefault();
-    if (!engine.onPointer || !state) return;
-    var rect = canvas.getBoundingClientRect();
-    var x = (event.clientX - rect.left) * (W / rect.width);
-    var y = (event.clientY - rect.top) * (H / rect.height);
-    engine.onPointer(state, x, y, true);
+  bindGamePointer(surface,engine,function (x,y,right,dragging) {
+    if (!engine.onPointer || !state || paused || over) return;
+    if (!dragging) AUDIO.unlock();
+    engine.onPointer(state,x,y,right,dragging);
   });
 
   document.getElementById('gp-restart').addEventListener('click', reset);
@@ -528,8 +596,13 @@ ${engine}
       event.preventDefault();
       AUDIO.unlock();
       if (over && (actions.indexOf('shoot') !== -1 || actions.indexOf('confirm') !== -1)) { reset(); return; }
+      if (paused) return;
       pressed = true;
-      for (var i = 0; i < actions.length; i++) keysDown.add(actions[i]);
+      button.setPointerCapture(event.pointerId);
+      for (var i = 0; i < actions.length; i++) {
+        keysDown.add(actions[i]);
+        if (engine.resolution) taps.add(actions[i]);
+      }
     };
     var up = function (event) {
       event.preventDefault();
@@ -539,14 +612,15 @@ ${engine}
     };
     button.addEventListener('pointerdown', down);
     button.addEventListener('pointerup', up);
-    button.addEventListener('pointerleave', up);
+    button.addEventListener('lostpointercapture', up);
     button.addEventListener('pointercancel', up);
   });
 
-  document.addEventListener('visibilitychange', function () {
-    paused = document.hidden;
-    last = performance.now();
+  window.addEventListener('blur', function () {
+    if (engine.resolution && state && state.frame && !over) manualPause = true;
+    syncPause();
   });
+  document.addEventListener('visibilitychange', syncPause);
 
   reset();
   requestAnimationFrame(loop);

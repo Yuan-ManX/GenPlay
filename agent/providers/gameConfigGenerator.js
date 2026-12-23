@@ -16,13 +16,13 @@ import { getTemplate } from '../templates/gameTemplates.js';
 // 各 genre 的 config schema 约束（用于约束 LLM 输出 + 本地规则调整）
 const SCHEMA = {
   shooter:   { player: ['hp','speed','fireRate','bulletSpeed'], enemy: ['spawnEvery','speed','hp'], scoring: ['kill'] },
-  adventure: { player: ['hp','speed'], coin: ['spawnEvery','speed','value'], enemy: ['spawnEvery','speed'], scoring: ['coin'] },
+  adventure: { player: ['hp','speed'], coin: ['speed'], enemy: ['spawnEvery','speed'], scoring: ['coin'] },
   rpg:       { player: ['name','hp','mp','atk','def','skills'], enemy: ['name','hp','atk','def','ai'], turn: ['mode'] },
   puzzle:    { grid: ['size'] },
   battle:    { player: ['name','hp','speed','attacks','block'], enemy: ['name','hp','speed','ai','attacks'], stage: ['width','height','ground'] },
   racing:    { player: ['speed','lanes'], obstacle: ['spawnEvery','speed'], scoring: ['survive'] },
   simulation:{ player: ['speed','capacity'], resource: ['spawnEvery','types','value'], scoring: ['collect'] },
-  platformer:{ player: ['speed','jumpForce','gravity','maxJumps'], enemy: ['spawnEvery','speed'], scoring: ['stomp','coin'] },
+  platformer:{ player: ['hp','speed','jumpForce','gravity','maxJumps'], platform: ['count','gapMin','gapMax','heightVar'], enemy: ['spawnEvery','speed','patrolRange'], scoring: ['stomp','coin'] },
   tower:     { player: ['gold','lives'], tower: ['cost','range','damage','fireRate'], enemy: ['spawnEvery','hp','speed','reward'], wave: ['count','enemiesPerWave'] },
   snake:     { grid: ['cellSize','cols','rows'], snake: ['speed','initialLength'], food: ['value','growth'] },
   breakout:  { paddle: ['w','speed'], ball: ['r','speed'], brick: ['rows','cols','w','h','gap','hp'] },
@@ -177,7 +177,7 @@ function applyGenreAdjust(genre, f) {
     adventure: (c) => {
       if (c.player) { c.player.hp = Math.max(1, Math.round((c.player.hp || 1) * f.hp)); c.player.speed = round1((c.player.speed || 4.6) * f.speed); }
       if (c.enemy) { c.enemy.spawnEvery = Math.max(8, Math.round((c.enemy.spawnEvery || 36) * f.spawn)); }
-      if (c.coin) { c.coin.spawnEvery = Math.max(20, Math.round((c.coin.spawnEvery || 60) * f.spawn)); }
+      if (c.coin) c.coin.speed = round1((c.coin.speed || 1.2) / f.spawn);
     },
     rpg: (c) => {
       if (c.player) { c.player.hp = Math.round((c.player.hp || 100) * f.hp); c.player.atk = Math.round((c.player.atk || 18) * f.dmg); c.player.def = Math.round((c.player.def || 6) * f.hp); }

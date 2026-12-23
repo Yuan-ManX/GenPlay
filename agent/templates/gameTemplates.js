@@ -10,39 +10,41 @@
  */
 
 const TEMPLATES = {
-  // Shooter: spaceship dodges meteors and fires at incoming waves
+  // Shooter: dodge volleys and refit between mothership battles
   shooter: {
     label: '射击生存',
     config: {
       player: { hp: 3, speed: 4.6, fireRate: 12, bulletSpeed: -7 },
       enemy: { spawnEvery: 36, speed: 1.6, hp: 1 },
+      waveSeconds: 24,
       scoring: { kill: 10, survive: 0 },
-      winCondition: { type: 'endless' },
+      winCondition: { type: 'defeatFleet' },
     },
     scripts: `// GenPlay Shooter Template
 genplay::spawn player { x: center, y: bottom }
-on frame % fireRate == 0 and input.shoot: genplay::fire bullet
-on enemy.y > H: genplay::despawn enemy
-on hit(player, enemy): genplay::gameover
-on hit(bullet, enemy): genplay::score kill, genplay::despawn enemy
+on frame % fireRate == 0: genplay::fire bullet
+on graze: genplay::charge pulse
+on input.shoot and pulse.ready: genplay::clear projectiles
+on defeat(boss): genplay::refit or genplay::win
 `,
   },
 
-  // Adventure: collect coins while dodging hazards
+  // Adventure: unlock crystal gates and evade sentries
   adventure: {
     label: '收集探险',
     config: {
-      player: { hp: 1, speed: 4.6 },
-      coin: { spawnEvery: 60, speed: 1.2, value: 5 },
+      player: { hp: 4, speed: 4.6 },
+      coin: { speed: 1.2 },
       enemy: { spawnEvery: 36, speed: 1.6 },
       scoring: { coin: 5 },
-      winCondition: { type: 'endless' },
+      winCondition: { type: 'escapeTemple' },
     },
     scripts: `// GenPlay Adventure Template
-genplay::spawn player { x: center, y: bottom }
-on frame % coin.spawnEvery == 0: genplay::spawn coin
-on hit(player, coin): genplay::score coin, genplay::despawn coin
-on hit(player, enemy): genplay::gameover
+genplay::spawn player { x: entrance, y: entrance }
+on input.shoot: genplay::dash
+on hit(player, crystal): genplay::score coin
+on allCollected: genplay::unlock portal
+on enter(portal): genplay::nextRoom or genplay::win
 `,
   },
 
@@ -141,21 +143,19 @@ on inventory.full: genplay::deposit
   platformer: {
     label: '平台跳跃',
     config: {
-      player: { hp: 1, speed: 3.2, jumpForce: 11, gravity: 0.5, maxJumps: 2 },
+      player: { hp: 4, speed: 3.2, jumpForce: 11, gravity: 0.5, maxJumps: 2 },
       enemy: { spawnEvery: 90, speed: 1.4, patrolRange: 80 },
-      platform: { count: 5, gapMin: 80, gapMax: 160, heightVar: 60 },
+      platform: { count: 8, gapMin: 80, gapMax: 160, heightVar: 60 },
       scoring: { stomp: 15, coin: 5 },
-      winCondition: { type: 'endless' },
+      winCondition: { type: 'reachGate' },
     },
     scripts: `// GenPlay Platformer Template
-genplay::spawn player { x: 80, y: ground }
-genplay::apply gravity to player
+genplay::spawn player { x: checkpoint, y: ground }
 on input.jump and jumps < maxJumps: genplay::jump player
-on input.left/right: genplay::move player
-on hit(player, enemy) and player.vy > 0: genplay::stomp enemy, genplay::score stomp
-on hit(player, enemy) and player.vy <= 0: genplay::gameover
-on frame % 90 == 0: genplay::spawn coin
+on stomp(enemy): genplay::score stomp
 on hit(player, coin): genplay::score coin
+on reach(flag): genplay::checkpoint
+on enter(gate): genplay::nextLevel or genplay::win
 `,
   },
 
@@ -454,7 +454,7 @@ const DEFAULT_GENRE = 'adventure';
  */
 const GENRE_META = {
   shooter: { icon: '🔫', tagline: '弹幕突围，执掌火力全场' },
-  adventure: { icon: '🧭', tagline: '收集与躲避的轻量冒险' },
+  adventure: { icon: '🧭', tagline: '闪避守卫，解开神殿封印' },
   rpg: { icon: '⚔️', tagline: '回合制战斗与技能成长' },
   puzzle: { icon: '🧩', tagline: '滑块解谜，烧脑闯关' },
   battle: { icon: '🥊', tagline: '双人格斗，连招压制' },

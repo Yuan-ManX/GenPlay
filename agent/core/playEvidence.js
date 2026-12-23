@@ -64,7 +64,7 @@ export function playEvidence(history = []) {
     if (remember && result.ok && id) {
       trials.set(id,{id,seed:result.seed,duration:result.duration,...metrics(result)});
     }
-    if (!change && !planned && !result.ruleHits) return;
+    if (!change && !planned && !result.ruleHits && !result.returnTrial) return;
     pending.delete(id);
     const check = { id, name:change?.name ?? planned?.name ?? id, seed:result.seed, duration:result.duration,
       after:metrics(result), summary:result.summary, issues:result.issues.slice(0,5) };
@@ -78,6 +78,7 @@ export function playEvidence(history = []) {
         check.summary += '。原版未完成试玩，无法比较';
       }
     }
+    if (result.returnTrial) check.returnTrial = result.returnTrial;
     if (result.ruleHits) check.ruleHits = result.ruleHits;
     if (result.voyage) check.routes = { reached:result.voyage.filter(v=>v.reached).length,total:result.voyage.length };
     checks.set(id,check);

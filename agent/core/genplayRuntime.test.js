@@ -462,3 +462,20 @@ test('a model outage falls back to a reviewable local draft',async t=>{
   assert.deepEqual(draft.creationPlan.steps.map(s=>s.action.name),['create_game','play_test']);
   assert.deepEqual(draft.toolTrace,[]);
 });
+
+test('the online agent sees separate fixed-input and two-run results before answering',async t=>{
+  const world={name:'Ember',melody:'C4 E4 G4 C5',rules:[
+    {when:'dash',then:'score',remember:'ember'},
+    {when:'light',after:'dash',then:'clear',requires:'ember',motion:'burst',sky:'dusk'},
+  ]};
+  const requests=mockModel(t,[[['weave_world',world]],'The second run unlocked Ember.']);
+  let game;
+  const agent=createAgent({provider,gameService:{
+    create:async g=>game={...g,id:'return'},getById:async()=>game,
+  }});
+  const result=await agent.handleMessage({sessionId:'return',message:'Create a Weave world that remembers the dash.'});
+  const data=JSON.parse(requests[1].messages.find(m=>m.role==='tool').content);
+  assert.deepEqual(data.verification.returnTrial,result.checks[0].returnTrial);
+  assert.deepEqual(data.verification.returnTrial.map(r=>r.unlocked),[[],['ember']]);
+  assert.equal(data.verification.ruleHits[1].hits,0);
+});
