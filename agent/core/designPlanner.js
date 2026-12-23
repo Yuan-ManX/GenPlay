@@ -1,3 +1,4 @@
+import { scoreProblem } from '../../shared/weaveScore.js';
 import { designActions, designSchema } from '../../shared/design.js';
 import { toolLabel } from '../../shared/genplay.js';
 import { getTemplate } from '../templates/gameTemplates.js';
@@ -13,6 +14,7 @@ export function designAction(agent, action, index) {
   const problem = !tool || (create && index !== 0) ? '此步骤不可用。'
     : fieldError(designActions[name],params)
       || fieldError(tool.parameters,create ? params : {...params,gameId:'selected'})
+      || (name==='weave_world' && scoreProblem(params.rules,params.melody))
       || (!Object.keys(params).length && name === 'tweak_params' ? '请提供调整数值。' : null)
       || (Object.values(params).some(v=>typeof v==='string' && !v.trim()) ? '请填写完整参数。' : null);
   return {name,params:structuredClone(params),create,problem};
@@ -83,6 +85,7 @@ export async function draftDesign(agent,{brief,game,previousTrial,signal,genre,t
       'Call propose_design once. You are drafting, never executing. Correct a rejected proposal once.',
       'Respect the selected genre, art style and language of the brief. Preserve the core loop in description.',
       'Create a game if no focus or the user asks for a new one. Otherwise omit creation fields.',
+      'Weave rules can require a previous event within two beats (after), remember a mark on run completion (remember), and gate later runs on it (requires). Pair each required mark with an attainable earning rule. Sync rule sky, voice and motion with gameplay.',
       'Use weave_world for a musical star map with event rules. Map actions to effects, sounds and motion.',
       'Use tuning only for supported fields. Include music or theme only on request. A playtest is appended automatically.',
       'Focused game data: ' + JSON.stringify(focused),
