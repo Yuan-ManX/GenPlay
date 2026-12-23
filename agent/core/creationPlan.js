@@ -77,7 +77,12 @@ async function previewDesign(agent,request,parts,first,focusGameId,previousTrial
     return {steps,game,fallback};
   }
   if (!first.problem && first.name==='weave_world' && !theme) {
-    const {steps} = compileDesign(agent,{weave_world:weaveDesign(first.params)});
+    const params = weaveDesign(first.params);
+    const {steps,error} = compileDesign(agent,{weave_world:params});
+    if (!steps) return {fallback,steps:[
+      {text:toolLabel('weave_world'),status:'blocked',detail:error,action:{name:'weave_world',params}},
+      {text:toolLabel('play_test'),status:'pending',action:{name:'play_test',params:{duration:5,seed:42}}},
+    ]};
     return {steps,fallback};
   }
   const args = first.name==='create_game' ? first.params :
