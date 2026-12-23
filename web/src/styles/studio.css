@@ -439,3 +439,5 @@
   .gp-seeds button{padding-inline:5px}
   .gp-app .gp-top nav button{font-size:11px}
 }
+
+.gp-app .touch-pad[data-arcade] .touch-btn-action{margin-inline-start:auto;min-width:64px;background:var(--brand);color:var(--on-brand);font-weight:700}

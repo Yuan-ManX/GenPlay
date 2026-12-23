@@ -24,3 +24,5 @@
 .gp-rule-hits summary { cursor:pointer; color:var(--text); }
 .gp-rule-hits > div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:3px 8px; margin:5px 0; }
 .gp-rule-idle { color:var(--accent-light); }
+.gp-return-report { display:grid; gap:7px; margin-top:10px; font-size:.8rem; }
+.gp-return-report > div { display:flex; flex-wrap:wrap; gap:4px 12px; border-left:3px solid; padding:5px 8px; background:#ffffff08; }
