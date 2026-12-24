@@ -277,3 +277,127 @@ test('tuning a saved work retains its last playtest conditions and compares both
   assert.equal(result.checks[0].seed,75);
   assert.deepEqual(writes,['one']);
 });
+
+test('a chain can be rehearsed and edited before a single creation, even after restart',async t=>{
+  const {send,writes,restart,games}=studio(t,true);
+  const {creationPlan}=await send('Plan first create an adventure game, dash then crystal then dash then crystal within 1 second for a shield, on return bonus, ice star');
+  const {params}=creationPlan.steps[0].action;
+  assert.deepEqual(params.resonance.chain,['dash','crystal','dash','crystal']);
+  assert.equal(params.resonance.returnGift,'bonus');
+  const edit=resonance=>send('Edit step 1',{planId:creationPlan.revision,planEdit:{index:0,params:{...params,resonance}}});
+  const invalid=await edit({...params.resonance,chain:['kill']});
+  assert.equal(invalid.creationPlan.revision,creationPlan.revision);
+  const changed=await edit({...params.resonance,span:3});
+  assert.deepEqual(writes,[]);
+  const result=await restart().send('Run plan',{planId:changed.creationPlan.revision});
+  assert.equal(result.creationPlan.status,'completed');
+  assert.deepEqual(writes,['create']);
+  const config=games.get(result.currentGameId).config;
+  assert.deepEqual(config.resonance,{...params.resonance,span:3});
+  assert.equal(result.checks[0].resonance.matched,1);
+  assert.equal(result.checks[0].resonance.returnMatched,1);
+});
+
+test('a partial branch plan keeps the original intact and rebinds its checks to the draft',async t=>{
+  const {send,writes,games}=studio(t);
+  const created=await send('创建一个冒险游戏，名叫「流星」，冲刺之后收集水晶获得护盾，重访加分，冰蓝星芒');
+  assert.deepEqual(created.toolTrace.map(s=>s.tool),['create_game','play_test']);
+  const original=structuredClone(games.get(created.currentGameId));
+  const {creationPlan}=await send('先规划把共鸣限时改为2秒，重访回血');
+  const rule={...original.config.resonance,span:2,returnGift:'repair'};
+  assert.deepEqual(creationPlan.steps[0].action.params,rule);
+  assert.deepEqual(writes,['create']);
+  const first=await send('执行下一步');
+  const id=first.creationPlan.gameId;
+  assert.notEqual(id,original.id);
+  assert.deepEqual(games.get(id).config.resonance,rule);
+  const result=await send('继续计划',{selectedGameId:id});
+  assert.equal(result.creationPlan.status,'completed');
+  assert.equal(result.checks[0].id,id);
+  assert.deepEqual(games.get(original.id),original);
+  assert.deepEqual(writes,['create','create']);
+});
+
+test('action arrows are kept together and do not swallow subsequent playtest settings',async t=>{
+  const {send,games}=studio(t);
+  const preview=await send('先规划创建一个平台跳跃游戏，起跳 → 宝石，2秒内加分，然后自动试玩5秒，种子75');
+  assert.deepEqual(preview.creationPlan.steps.map(s=>s.action.name),['create_game','play_test']);
+  const result=await send('执行计划');
+  assert.equal(result.checks[0].seed,75);
+  assert.deepEqual(games.get(result.currentGameId).config.resonance.chain,['jump','gem']);
+});
+
+test('tested changes become a reviewable branch only on the measured version',async t=>{
+  const {send,writes,games,db}=studio(t);
+  const created=await send('创建一个冒险游戏，冲刺 → 水晶 → 冲刺 → 水晶，1秒内获得护盾，重访加分，然后自动试玩 3 秒，种子 75');
+  const id=created.currentGameId;
+  const trial=created.checks[0].resonance;
+  assert.equal(trial.matched,0);
+  const review=await send('先规划试跑建议',{selectedGameId:id});
+  const [fork,play]=review.creationPlan.steps;
+  assert.equal(fork.action.name,'forge_resonance');
+  assert.equal(fork.action.params.span,trial.alternative.span);
+  assert.equal(fork.action.params.returnGift,'bonus');
+  assert.deepEqual(play.action.params,{seed:75,duration:3});
+  assert.deepEqual(writes,['create']);
+  const result=await send('执行计划',{selectedGameId:id});
+  assert.notEqual(result.currentGameId,id);
+  assert.equal(result.checks[0].resonance.matched,trial.alternative.matched);
+  assert.equal(games.get(id).config.resonance.span,1);
+  await db.update(id,{name:'New revision'});
+  const stale=await send('Plan first: tested change',{selectedGameId:id});
+  assert.match(stale.reply,/重新自动试玩/);
+  assert.deepEqual(writes,['create','create',id]);
+});
+
+test('the full plan plays in a disposable studio and matches the saved game and checks',async t=>{
+  const {send,service,writes,games}=studio(t);
+  const {creationPlan}=await send(preview);
+  const req={sessionId:'s',planId:creationPlan.revision};
+  const trial=await service.rehearse(req);
+  assert.equal(trial.ok,true);
+  assert.equal(trial.game.id,undefined);
+  assert.equal(trial.before.config.player.speed,4.6);
+  assert.equal(trial.game.config.player.speed,6);
+  assert.equal(trial.game.config.enemy.speed,2);
+  assert.equal(trial.check.seed,75);
+  assert.equal(trial.check.frames,300);
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(await service.rehearse(req),trial);
+  const result=await send('执行计划',{planId:req.planId});
+  assert.deepEqual(games.get(result.currentGameId).config,trial.game.config);
+  assert.equal(result.checks[0].after.score,trial.check.score);
+  assert.equal((await service.rehearse(req)).ok,false);
+});
+
+test('rehearsing an existing game leaves its version and its original values unchanged',async t=>{
+  const {send,service,games,writes,db}=studio(t);
+  const original=structuredClone(games.get('one'));
+  const {creationPlan}=await send('先规划把玩家速度调到 7',target);
+  const req={sessionId:'s',planId:creationPlan.revision};
+  const trial=await service.rehearse(req);
+  assert.equal(trial.game.config.player.speed,7);
+  assert.deepEqual(trial.before.config,original.config);
+  assert.deepEqual(games.get('one'),original);
+  assert.deepEqual(writes,[]);
+  await db.update('one',{name:'Another revision'});
+  assert.equal((await service.rehearse(req)).ok,false);
+});
+
+test('the rehearsal and the final draft use the same branch rule and visual theme',async t=>{
+  const {send,service,writes,games}=studio(t);
+  const {creationPlan}=await send('先规划创建一个冒险游戏，名叫「霜迹」，冲刺后拾取水晶获得护盾，重访加分，冰蓝星芒，然后应用深海主题');
+  const trial=await service.rehearse({sessionId:'s',planId:creationPlan.revision});
+  assert.equal(trial.game.theme.name,'深海秘境');
+  assert.deepEqual(writes,[]);
+  const result=await send('执行计划');
+  const game=games.get(result.currentGameId);
+  assert.deepEqual(game.theme,trial.game.theme);
+  assert.deepEqual(game.config,trial.game.config);
+  assert.equal(result.checks[0].resonance.matched,trial.check.resonance.matched);
+  const fork=await send('先规划把共鸣限时改为2秒');
+  const branch=await service.rehearse({sessionId:'s',planId:fork.creationPlan.revision});
+  assert.equal(branch.game.config.resonance.span,2);
+  assert.equal(branch.before.config.resonance.span,4);
+  assert.equal(games.size,3);
+});

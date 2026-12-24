@@ -1,3 +1,5 @@
+import { canRehearse } from '../../shared/design.js';
+import { creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
 import { randomUUID } from 'node:crypto';
 import { toolLabel } from '../../shared/genplay.js';
 import { MODIFYING_TOOLS } from './undoManager.js';
@@ -9,7 +11,7 @@ import { createGenPlayTurn } from './genplayRuntime.js';
 // A resumable step has a single target. Never replay publication, deletion,
 // community actions or a second creation as a side effect of "continue".
 const creates = new Set(['create_game','weave_world','generate_game_template']);
-const supported = new Set([...creates, 'tweak_params','edit_config_field','apply_style_theme',
+const supported = new Set([...creates, 'forge_resonance','tweak_params','edit_config_field','apply_style_theme',
   'play_test','run_game','debug_game','lint_scripts','audit_accessibility','analyze_fun_factor',
   'describe_game','build_playable','compose_music','configure_physics','generate_tutorial',
   'apply_scenario','balance_game','configure_presentation','compare_feel']);
@@ -22,6 +24,20 @@ const commands = new Map([
 const previewPrefix = /^(?:请|帮我)?(?:plan first\b|plan(?=[:：])|先に計画|먼저 계획|planificar\b|先规划|只规划|先列计划|只列计划|创作计划|制定计划|预览计划|计划(?=[：:]))[，,：:\s]*/i;
 const separators = /(?:然后|接着|最后|之后|再(?=把|将|用|调|设置|应用|自动|试玩|运行|检查|导出|给|为|生成|添加|修改)|→|->|[；;\n]|\bthen\b)(?:[，,\s]*)/i;
 
+function splitSteps(text) {
+  const parts=[];
+  for(const part of text.split(separators)) {
+    const next=part.trim().replace(/[，,。]+$/,'').replace(/^(?:先|第一步[：:]?)\s*/,'');
+    if(!next) continue;
+    const last=parts.at(-1);
+    // A connector inside an action chain is not a new studio command.
+    if(last && /^(?:再|并|随后)?(?:收集|拾取|获得|奖励|触发|击破|击毁|擦弹|脉冲|补给|起跳|跳跃|宝石|踩怪|旗点|冲刺|水晶|击晕|(?:collect|pick up|grab|earn|gain|get|kill|graze|pulse|supply|jump|gem|stomp|flag|dash|crystal|stun)\b)/i.test(next)
+      && rulePatch(last).chain) parts[parts.length-1]+=' → '+next;
+    else parts.push(next);
+  }
+  return parts;
+}
+
 function parseStep(agent, text, index) {
   const {name,args} = agent.planner.detectIntent(text,[]);
   const params = {...args};
@@ -30,18 +46,31 @@ function parseStep(agent, text, index) {
   let problem;
   if (!supported.has(name) || !agent.tools.has(name) || /[?？]|如果|不要|暂不|别改|先别|是否|能否|怎么|如何|发布|删除|分享|上线|game#|#[-\w]+|\b(?:publish|delete|share|don't)\b/i.test(text)) {
     problem = '请改成明确的单项创作操作。发布、删除和分享需单独下达指令。';
-  } else if (create && index !== 0) problem = '新建作品只能作为第一步。';
+  } else if ((create || name==='forge_resonance') && index !== 0) problem = '新建作品只能作为第一步。';
   else if (name === 'tweak_params' && !Object.keys(params).length) problem = '请写明调整对象和数值。';
   else if (name === 'edit_config_field' && !params.path) problem = '请写明配置字段。';
   else if (name === 'apply_style_theme' && !params.theme) problem = '请指定主题，例如深海或像素。';
   else if (name === 'compare_feel' && params.mode) problem = '录制与回顾实玩请在工作室中单独操作。';
   else if (create && name === 'create_game' && !params.genre && !params.name) problem = '请给出游戏名或玩法类型。';
   else problem = fieldError(agent.tools.get(name).parameters,create ? params : {...params,gameId:'selected'});
+  if (!problem && name==='create_game') {
+    const rule=creationRule(params.genre,params.description);
+    if (rule) {
+      params.resonance=rule;
+      problem=ruleProblem(params.genre,rule);
+    }
+  }
   return {name,params,create,problem};
 }
 
 function makeStep(agent,text,i) {
-  const {name,problem} = parseStep(agent,text,i);
+  const {name,params,problem} = parseStep(agent,text,i);
+  if (!problem && name==='play_test' && Number.isSafeInteger(params.seed) && params.seed<=0xffffffff) {
+    return {text:toolLabel(name),status:'pending',action:{name,params:{duration:10,...params}}};
+  }
+  if (!problem && name==='create_game' && params.resonance) {
+    return {text:toolLabel(name),status:'pending',action:{name,params}};
+  }
   return { text, label:problem ? '需要调整' : toolLabel(name),
     status:problem ? 'blocked' : 'pending', ...(problem ? {detail:problem} : {}) };
 }
@@ -50,14 +79,52 @@ function resolveStep(agent,step,index) {
   return step.action ? designAction(agent,step.action,index) : parseStep(agent,step.text,index);
 }
 
+// Merge only for compatibility checks. Actual execution retains repeated
+// tuning operations, including their original order and intermediate values.
+function proposalFor(steps) {
+  const design={};
+  for (const {action:{name,params}} of steps) {
+    design[name]=name==='tweak_params' ? {...design[name],...params} : params;
+  }
+  return design;
+}
+
 async function previewDesign(agent,request,parts,first,focusGameId,previousTrial) {
+  // A recommendation belongs to the latest check on this exact work.
+  // Only the tested sequence and timing are copied, never the game's state.
+  if (parts.length===1 && /^(?:试跑建议|tested change)$/i.test(parts[0])) {
+    const checks=agent.memory.get(request.sessionId).flatMap(m=>m.meta?.checks || []);
+    const check=checks.findLast(item=>item.id===focusGameId);
+    const trial=check?.resonance;
+    const game=focusGameId && await agent.gameService.getById(focusGameId);
+    if (!game || !trial?.alternative || trial.genre!==game.genre || trial.sourceVersion!==(game.updatedAt ?? null)) {
+      return {error:'当前版本没有可用的试跑建议。请选中作品并重新自动试玩。'};
+    }
+    const {chain,span}=trial.alternative;
+    return {...compileDesign(agent,{forge_resonance:{chain,span},
+      play_test:{duration:check.duration,seed:check.seed}},game),game};
+  }
   const theme = parts.length===2 ? parseStep(agent,parts[1],1) : null;
   // Explicit sequences keep their order and exact wording.
-  if (parts.length>1 && !(first.name==='create_game' && theme?.name==='apply_style_theme' && !theme.problem)) return {};
+  if (parts.length>1 && !(first.name==='create_game' && theme?.name==='apply_style_theme' && !theme.problem)) {
+    const actions=parts.map((text,i)=>parseStep(agent,text,i));
+    if (actions.at(-1).name!=='play_test' || actions.some((a,i)=>a.problem ||
+        (i<actions.length-1 && !['create_game','apply_style_theme','tweak_params'].includes(a.name)))) return {};
+    const game=!first.create && focusGameId ? await agent.gameService?.getById(focusGameId) : null;
+    const steps=[];
+    for (const {name,params} of actions) {
+      const action={name,params:name==='play_test' ? {duration:10,seed:42,...params} : params};
+      if (designAction(agent,action,steps.length).problem) return {};
+      steps.push({text:toolLabel(name),status:'pending',action});
+    }
+    const {error}=compileDesign(agent,proposalFor(steps),game);
+    return error ? {} : {steps,game};
+  }
   const brief = parts.join('，');
   if (/发布|删除|分享|上线|game#|\b(?:publish|delete|share)\b/i.test(brief)) return {};
-  if (!['create_game','weave_world','tweak_params','apply_style_theme','compose_music','chat'].includes(first.name) && !first.problem) return {};
-  const requireCreation = first.create || /^(?:create|make|build|design)\b/i.test(brief);
+  if (!['create_game','weave_world','forge_resonance','tweak_params','apply_style_theme','compose_music','chat'].includes(first.name) && !first.problem) return {};
+  const fork = first.name==='forge_resonance';
+  const requireCreation = first.create || (!fork && /^(?:create|make|build|design)\b/i.test(brief));
   const game = !requireCreation && focusGameId ? await agent.gameService?.getById(focusGameId) : null;
   if (!requireCreation && focusGameId && !game) return {};
   let fallback = false;
@@ -65,12 +132,16 @@ async function previewDesign(agent,request,parts,first,focusGameId,previousTrial
     try {
       const steps = await draftDesign(agent,{brief,game,previousTrial,signal:request.signal,
         genre:first.name==='create_game' ? first.params.genre : undefined,
-        theme:theme?.params,world:first.name==='weave_world'});
+        theme:theme?.params,fork,world:first.name==='weave_world'});
       if (steps) return {steps,game,online:true};
     } catch {
       // A transport failure leaves the creator with an unexecuted local preview.
     }
     fallback = true;
+  }
+  if (fork && game && !first.problem) {
+    const {steps,error}=compileDesign(agent,{forge_resonance:rulePatch(brief)},game,previousTrial);
+    return {steps:steps || [{text:brief,status:'blocked',detail:error}],game,fallback};
   }
   if (game && !first.problem && ['tweak_params','apply_style_theme'].includes(first.name)) {
     const {steps} = compileDesign(agent,{[first.name]:first.params},game,previousTrial);
@@ -105,7 +176,10 @@ function progress(plan) { return '创作计划 · 已完成 ' + count(plan) + '/
 function snapshot(plan) {
   if (!plan) return null;
   const {version,...publicData} = plan;
-  return structuredClone(publicData);
+  const copy=structuredClone(publicData);
+  const fork=copy.steps[0];
+  if (fork?.action?.name==='forge_resonance' && fork.status==='pending') fork.sourceVersion=version;
+  return copy;
 }
 
 // Revalidate every step on resume. Only the server binds a plan to its target.
@@ -117,7 +191,7 @@ export async function runCreationPlan(agent, request) {
   const edit = text.match(/^(?:把|将)?第\s*(\d+)\s*步(?:改为|改成|换成|[：:])\s*([\s\S]+)$/);
   const patch = request.planEdit;
   const command = patch !== undefined ? 'patch' : commands.get(text.replace(/[。！!]$/,'').toLowerCase()) || (edit && 'edit');
-  const parts = text.replace(previewPrefix,'').split(separators).map(p=>p.trim().replace(/[，,。]+$/,'').replace(/^(?:先|第一步[：:]?)\s*/,'')).filter(Boolean);
+  const parts = splitSteps(text.replace(previewPrefix,''));
   if (!request.planId && !command && !explicit && (parts.length < 2 || /[?？]|能否|怎么|如何|如果|是否/.test(text))) return null;
   let plan = agent.memory.getPlan(sessionId);
   const turn = createGenPlayTurn(agent,{sessionId,context,emit,signal,focusGameId});
@@ -146,6 +220,7 @@ export async function runCreationPlan(agent, request) {
     }
     const draft = explicit ? await previewDesign(agent,request,parts,first,focusGameId,turn.previousTrial) : {};
     if (signal?.aborted) return finish('已停止。');
+    if (draft.error) return finish(draft.error);
     if (draft.online) runtime = 'genplay-online';
     if (draft.steps) steps = draft.steps;
     const startsNew = draft.steps ? resolveStep(agent,steps[0],0).create : first.create;
@@ -176,12 +251,12 @@ export async function runCreationPlan(agent, request) {
       const i = patch?.index;
       const step = Number.isInteger(i) && plan.steps[i];
       if (!step?.action || step.status==='done') return finish('只能调整待执行的设计参数。');
-      const action = {name:step.action.name,params:patch.params};
+      const action = {...step.action,params:patch.params};
       const {problem} = designAction(agent,action,i);
       if (problem) return finish('请检查参数。' + problem);
       // Recheck dependent tuning if a genre or actor field changes.
       if (plan.steps.every(s=>s.action)) {
-        const proposal = Object.fromEntries(plan.steps.map((s,j)=>[s.action.name,i===j ? action.params : s.action.params]));
+        const proposal = proposalFor(plan.steps.map((s,j)=>i===j ? {action} : s));
         const game = plan.gameId && await agent.gameService.getById(plan.gameId);
         const {error} = compileDesign(agent,proposal,game);
         if (error) return finish('新参数与计划不兼容，请检查玩法类型和调参数值。');
@@ -194,7 +269,7 @@ export async function runCreationPlan(agent, request) {
     if (command === 'edit') {
       const i = Number(edit[1])-1;
       if (!plan.steps[i] || ['done','running'].includes(plan.steps[i].status)) return finish('只能调整未执行或失败的步骤。');
-      if (edit[2].length>500 || separators.test(edit[2])) return finish('请用一句话描述一个步骤。');
+      if (edit[2].length>500 || splitSteps(edit[2]).length!==1) return finish('请用一句话描述一个步骤。');
       plan.steps[i] = makeStep(agent,edit[2],i);
       if (i===0 && creates.has(agent.planner.detectIntent(edit[2],[]).name)) {
         delete plan.gameId; delete plan.gameName; delete plan.version;
@@ -230,6 +305,7 @@ export async function runCreationPlan(agent, request) {
     turn.state.lastGameId = game.id;
   } else if (command === 'refresh') return finish('计划将新建作品，目前无需更新版本。');
 
+  const reviewed=canRehearse(plan);
   const end = Math.min(plan.steps.length,next+(command==='next' ? 1 : agent.maxSteps));
   const batch = plan.steps.slice(next,end).map((step,i)=>resolveStep(agent,step,next+i));
   const bad = batch.findIndex(step=>step.problem);
@@ -241,6 +317,7 @@ export async function runCreationPlan(agent, request) {
     const {name,params,create} = action;
     if (!create) {
       params.gameId = plan.gameId;
+      if (name==='forge_resonance' && typeof plan.version==='string') params.sourceVersion=plan.version;
       context.planTarget = {id:plan.gameId,name:plan.gameName,version:plan.version};
     }
     plan.status = 'running';
@@ -252,8 +329,10 @@ export async function runCreationPlan(agent, request) {
     }
     let result;
     try {
+      if (reviewed && name==='create_game') context.reviewedDesign=true;
       result = await turn.call(name,params);
     } finally {
+      delete context.reviewedDesign;
       delete context.planTarget;
     }
     const status = result.ok ? 'done' : 'failed';
@@ -266,7 +345,7 @@ export async function runCreationPlan(agent, request) {
     }
     // A read that overlaps another edit must never adopt that edit's version.
     if (name === 'run_game') plan.version = result.version ?? null;
-    else if (create || (MODIFYING_TOOLS.has(name) && !result.readOnly)) {
+    else if (create || name==='forge_resonance' || (MODIFYING_TOOLS.has(name) && !result.readOnly)) {
       const current = result.game || (create && await agent.gameService?.getById(result.gameId));
       if (!current?.id) { step.status = 'running'; break; }
       bind(plan,current);

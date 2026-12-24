@@ -1,3 +1,4 @@
+import { branchRule, creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
 import { scoreProblem } from '../../shared/weaveScore.js';
 import { designActions, designSchema } from '../../shared/design.js';
 import { toolLabel } from '../../shared/genplay.js';
@@ -10,10 +11,13 @@ import { runSession } from './agentKernel.js';
 export function designAction(agent, action, index) {
   const {name, params} = action;
   const create = name === 'create_game' || name === 'weave_world';
+  const fork = name==='forge_resonance';
   const tool = Object.hasOwn(designActions,name) && agent.tools.get(name);
-  const problem = !tool || (create && index !== 0) ? '此步骤不可用。'
+  const problem = !tool || ((create || fork) && index !== 0) ? '此步骤不可用。'
     : fieldError(designActions[name],params)
       || fieldError(tool.parameters,create ? params : {...params,gameId:'selected'})
+      || (name==='create_game' && params.resonance && ruleProblem(params.genre,params.resonance))
+      || (fork && ruleProblem(action.genre,params))
       || (name==='weave_world' && scoreProblem(params.rules,params.melody))
       || (!Object.keys(params).length && name === 'tweak_params' ? '请提供调整数值。' : null)
       || (Object.values(params).some(v=>typeof v==='string' && !v.trim()) ? '请填写完整参数。' : null);
@@ -23,8 +27,8 @@ export function designAction(agent, action, index) {
 export function compileDesign(agent, proposal, game, previousTrial) {
   const error = fieldError(designSchema,proposal);
   if (error) return {error};
-  const {create_game:create, weave_world:weave, tweak_params:tuning} = proposal;
-  if (create && weave) return {error:'Choose only one creation tool.'};
+  const {create_game:create, weave_world:weave, forge_resonance:fork, tweak_params:tuning} = proposal;
+  if ([create,weave,fork].filter(Boolean).length>1) return {error:'Choose only one creation tool.'};
   if (!create && !weave && !game) return {error:'Choose create_game or weave_world to start a new game.'};
   if (!Object.keys(proposal).length) return {error:'Include a design action.'};
   if ((weave || (!create && game?.genre==='weave')) && proposal.apply_style_theme) return {error:'Use sky for a Weave world.'};
@@ -40,6 +44,15 @@ export function compileDesign(agent, proposal, game, previousTrial) {
   }
   const trial = !create && !weave && previousTrial?.id===game?.id ? previousTrial : null;
   const design = {...proposal,play_test:{duration:trial?.duration ?? 5,seed:trial?.seed ?? 42,...proposal.play_test}};
+  if (create) {
+    const rule=creationRule(create.genre,create.description,create.resonance);
+    if (rule) design.create_game={...create,resonance:rule};
+  }
+  if (fork) {
+    const rule=branchRule(game,fork);
+    if (!Object.keys(fork).length || !rule) return {error:'请指定分支的动作或要更改的参数。'};
+    design.forge_resonance=rule;
+  }
   if (design.weave_world) {
     const world = design.weave_world;
     design.weave_world = {sky:'tide',voice:'bell',motion:'ripple',branching:false,...world,
@@ -50,6 +63,7 @@ export function compileDesign(agent, proposal, game, previousTrial) {
   for (const name of Object.keys(designActions)) {
     if (!Object.hasOwn(design,name)) continue;
     const action = {name,params:design[name]};
+    if (name==='forge_resonance') action.genre=game.genre;
     const {problem} = designAction(agent,action,steps.length);
     if (problem) return {error:name + ' ' + problem};
     steps.push({text:toolLabel(name),status:'pending',action});
@@ -59,23 +73,29 @@ export function compileDesign(agent, proposal, game, previousTrial) {
 
 // A dedicated review session has one virtual tool. Successful calls produce
 // a draft in memory. No studio tool, game store or recording is passed to it.
-export async function draftDesign(agent,{brief,game,previousTrial,signal,genre,theme,world}) {
+export async function draftDesign(agent,{brief,game,previousTrial,signal,genre,theme,world,fork}) {
   const name = 'propose_design';
   const schema = {name,description:'Propose one reviewable game design. Include only requested changes.',parameters:designSchema};
   let steps, attempts = 0;
   const tool = {...schema,label:'创作计划',async execute(_id,proposal) {
+    if (fork && !proposal.forge_resonance) return {content:[{type:'text',text:'Use forge_resonance.'}],isError:true};
     if ((world && !proposal.weave_world) || (genre && !proposal.create_game)) {
       return {content:[{type:'text',text:world ? 'Use weave_world.' : 'Use create_game.'}],isError:true};
     }
     // A choice made in the editor wins over a guessed genre or theme.
     if (genre) proposal.create_game.genre = genre;
+    if (proposal.create_game) {
+      const create=proposal.create_game;
+      const requested=creationRule(create.genre,brief);
+      if (requested) create.resonance={...requested,...create.resonance,...rulePatch(brief)};
+    }
     if (theme) proposal.apply_style_theme = theme;
     const result = compileDesign(agent,proposal,game,previousTrial);
     steps = result.steps;
     return {content:[{type:'text',text:result.error || 'Ready for review'}],isError:!!result.error};
   }};
   const focused = game ? {
-    genre:game.genre, playerFields:Object.keys(game.config?.player || {}).slice(0,16),
+    genre:game.genre, resonance:game.config?.resonance, playerFields:Object.keys(game.config?.player || {}).slice(0,16),
     enemyFields:Object.keys(game.config?.enemy || {}).slice(0,16),
     lastPlaytest:previousTrial?.id===game.id ? previousTrial : undefined,
   } : null;
@@ -85,6 +105,7 @@ export async function draftDesign(agent,{brief,game,previousTrial,signal,genre,t
       'Call propose_design once. You are drafting, never executing. Correct a rejected proposal once.',
       'Respect the selected genre, art style and language of the brief. Preserve the core loop in description.',
       'Create a game if no focus or the user asks for a new one. Otherwise omit creation fields.',
+      'For requested campaign chains use create_game.resonance on new games or forge_resonance on existing games. On a branch specify only fields the creator wants changed.',
       'Weave rules can require a previous event within two beats (after), remember a mark on run completion (remember), and gate later runs on it (requires). Pair each required mark with an attainable earning rule. Sync rule sky, voice and motion with gameplay.',
       'Use weave_world for a musical star map with event rules. Map actions to effects, sounds and motion.',
       'Use tuning only for supported fields. Include music or theme only on request. A playtest is appended automatically.',
