@@ -1,0 +1,167 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Script} from 'node:vm';
+import {getEngine} from '../../web/src/gameplay/registry.js';
+import {directResonance, forgetResonance, readResonance, relayEvent, resonanceSeed} from '../../web/src/gameplay/resonance.js';
+import {getTemplate} from '../templates/gameTemplates.js';
+import {createAgent} from '../index.js';
+import {buildPlayableHtml} from '../export/playableBuilder.js';
+import {campaignConfig,creationRule} from '../../shared/campaignDesign.js';
+import {probeResonance,createPilot} from './resonanceProbe.js';
+
+const field={width:640,height:400};
+function storage(t) {
+  const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  const entries=new Map();
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    setItem:(k,v)=>entries.set(k,v),getItem:k=>entries.get(k),removeItem:k=>entries.delete(k),
+  }});
+  t.after(()=>original ? Object.defineProperty(globalThis,'localStorage',original) : delete globalThis.localStorage);
+  return entries;
+}
+
+test('an actual run creates an adaptive chain, then a different visit restores the stage', t=>{
+  const entries=storage(t);
+  const engine=getEngine('platformer');
+  const config={player:{hp:1}};
+  function play(id,previous) {
+    const state=engine.init(field,config,id,previous);
+    for(let f=0;f<450 && !state.over;f++) engine.update(state,{right:true});
+    assert.ok(state.over);
+    return state;
+  }
+  const first=play('cloud');
+  assert.equal(first.relay.rule,undefined);
+  assert.deepEqual(directResonance(first.relay.memory)[0].rule.chain,['gem']);
+  const second=play('cloud');
+  assert.equal(second.relay.activeGift,'guard');
+  assert.equal(second.relay.clears,1);
+  assert.deepEqual(readResonance('cloud','platformer').beacons,[1]);
+  const back=engine.init(field,config,'cloud');
+  assert.ok(back.hurt>0);
+  assert.ok(back.relay.restored);
+  const isolated=play(undefined);
+  assert.equal(isolated.relay.rule,undefined);
+  assert.equal(play(undefined,isolated).relay.clears,1);
+  assert.equal(entries.size,1);
+  assert.equal(readResonance('other','platformer').runs,0);
+  for(let i=0;i<4;i++) play('cloud');
+  const memory=readResonance('cloud','platformer');
+  assert.equal(memory.history.length,3);
+  assert.equal(memory.runs,6);
+  assert.ok(forgetResonance('cloud','platformer'));
+  assert.equal(readResonance('cloud','platformer').runs,0);
+});
+
+test('first and return rewards are stage-specific, and a preview never commits a visit',t=>{
+  const saved=storage(t);
+  const engine=getEngine('platformer');
+  const spec={...resonanceSeed('platformer'),chain:['gem'],returnGift:'bonus'};
+  const init=id=>engine.init(field,{player:{hp:1},resonance:spec},id);
+  const first=init('sky');
+  for(let i=0;i<30;i++) engine.update(first,{right:true});
+  assert.equal(first.relay.activeGift,'guard');
+  assert.equal(saved.size,0);
+  while(!first.over && first.frame<400) engine.update(first,{right:true});
+  const back=init('sky');
+  for(let i=0;i<30;i++) engine.update(back,{right:true});
+  assert.equal(back.relay.activeGift,'bonus');
+  assert.equal(back.score-first.score,25);
+  const assisted=init('sky');
+  assisted.relay.assisted=true;
+  for(let i=0;i<400 && !assisted.over;i++) engine.update(assisted,{right:true});
+  assert.equal(readResonance('sky','platformer').runs,1);
+});
+
+test('chain windows enforce order, repeated prefixes, cooldown and synchronized cues',()=>{
+  const resonance={...resonanceSeed('adventure'),chain:['dash','dash','crystal'],span:2,cue:'onButton',motion:'star'};
+  const engine=getEngine('adventure');
+  const s=engine.init(field,{resonance});
+  const emit=(frame,e)=>{s.frame=frame;relayEvent(s,e);};
+  emit(1,'dash'); emit(70,'dash'); emit(125,'crystal');
+  assert.equal(s.relay.clears,0);
+  emit(200,'dash'); emit(265,'dash'); emit(330,'dash'); emit(345,'crystal');
+  assert.equal(s.relay.clears,1);
+  assert.equal(s.relay.fx.frame,345);
+  const cues=[];
+  engine.audio(s,{playSfx:k=>cues.push(k)},true);
+  engine.audio(s,{playSfx:k=>cues.push(k)},true);
+  assert.deepEqual(cues,['onButton']);
+  emit(346,'dash'); emit(411,'dash'); emit(419,'crystal');
+  assert.equal(s.relay.clears,1);
+});
+
+for(const genre of ['adventure','platformer','shooter']) {
+  test(genre+' real pilot controls trigger the rule and exports include the same interpreter',async t=>{
+    const entries=storage(t);
+    const config={...getTemplate(genre).config,resonance:resonanceSeed(genre)};
+    const report=probeResonance(genre,config,42);
+    assert.ok(report.matched>0);
+    assert.deepEqual(probeResonance(genre,config,42),report);
+    assert.equal(entries.size,0);
+    const {html}=await buildPlayableHtml({id:'source',genre,config});
+    assert.match(html,/function withResonance/);
+    assert.doesNotThrow(()=>new Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
+  });
+}
+
+test('a local agent turn forks a playable design, checks the rule and preserves the original',async()=>{
+  const source={id:'g_origin',genre:'adventure',name:'Temple',config:getTemplate('adventure').config,updatedAt:'v1',status:'published'};
+  const original=structuredClone(source);
+  const drafts=[];
+  const agent=createAgent({provider:{apiKey:''},gameService:{
+    getById:async id=>source.id===id?source:drafts.find(g=>g.id===id),
+    create:async data=>{const copy={id:'g_new',...data};drafts.push(copy);return copy;},
+  }});
+  const reply=await agent.handleMessage({selectedGameId:source.id,sessionId:'editor',
+    message:'创建共鸣分支，冲刺后 4 秒内收集水晶，获得护盾，重访加分，冰蓝星芒'});
+  assert.deepEqual(reply.toolTrace.map(r=>r.tool),['forge_resonance','play_test']);
+  assert.equal(drafts[0].status,'draft');
+  assert.deepEqual(drafts[0].config.resonance,{...resonanceSeed('adventure'),returnGift:'bonus',color:'ice',motion:'star'});
+  assert.ok(reply.checks[0].resonance.matched>0);
+  assert.equal(reply.checks[0].resonance.hits,0);
+  for(const params of [{chain:['kill']},{sourceVersion:'v0',chain:['crystal']}]) {
+    const res=await agent.runEditorTool('forge_resonance',{gameId:source.id,...params},'editor');
+    assert.equal(res.ok,false);
+  }
+  assert.equal(drafts.length,1);
+  assert.deepEqual(source,original);
+});
+
+test('tested changes improve route coverage without persisting a simulated return',t=>{
+  const saved=storage(t);
+  for(const genre of ['adventure','platformer']) {
+    const rule=resonanceSeed(genre);
+    const resonance={...rule,chain:[...rule.chain,...rule.chain],span:1,returnGift:'bonus'};
+    const config=campaignConfig({genre,resonance});
+    const {matched,alternative}=probeResonance(genre,config,42);
+    assert.equal(matched,0);
+    assert.equal(config.resonance.span,1);
+    assert.equal(config.resonance.chain.length,4);
+    if(genre==='adventure') assert.equal(alternative.span,3);
+    else assert.deepEqual(alternative.chain,rule.chain);
+    const next={...config,resonance:{...resonance,chain:alternative.chain,span:alternative.span}};
+    const result=probeResonance(genre,next,42);
+    assert.equal(result.matched,alternative.matched);
+    assert.ok(result.matched>matched);
+    const index=result.attempts.findIndex(a=>a.returnFirst!==null);
+    const {first,returnFirst,lit}=result.attempts[index];
+    const run=createPilot(genre,next,42,index);
+    assert.equal(run.advance(first-1).hits,0);
+    assert.equal(run.advance(first).hits,1);
+    assert.equal(run.state.relay.activeGift,'guard');
+    const back=createPilot(genre,next,42,index,lit);
+    back.advance(returnFirst);
+    assert.equal(back.state.relay.activeGift,'bonus');
+  }
+  assert.equal(saved.size,0);
+});
+
+test('ordinary briefs, titles, genres and sound names do not force a fixed chain',()=>{
+  assert.equal(creationRule('platformer','创建一个平台跳跃游戏，收集宝石获得护盾'),undefined);
+  assert.equal(creationRule('adventure','创建一个叫「冲刺水晶」的冒险游戏，有护盾'),undefined);
+  assert.equal(creationRule('shooter','Create a shooter with a shield and jump sound'),undefined);
+  const rule=creationRule('shooter','创建射击游戏，4秒内两次击破获得护盾，重访回血，跳跃音');
+  assert.deepEqual(rule.chain,['kill','kill']);
+  assert.equal(rule.cue,'onJump');
+});

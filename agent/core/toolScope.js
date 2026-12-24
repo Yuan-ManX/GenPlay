@@ -30,20 +30,24 @@ export function toolScope(tools,{message,history,focusGameId}) {
   if (focusGameId && recent?.currentGameId === focusGameId) {
     for (const step of recent.toolTrace || []) if (step.ok) active.add(step.tool);
   }
-  for (const {pattern,names} of groups) {
-    if (pattern.test(message) || names.some(name => message.includes(name))) {
-      for (const name of names) active.add(name);
+  function include(brief) {
+    for (const {pattern,names} of groups) {
+      if (pattern.test(brief) || names.some(name => brief.includes(name))) {
+        for (const name of names) active.add(name);
+      }
     }
   }
-  const initial = tools.filter(t => !specialist.has(t.name) || active.has(t.name));
-  let expanded = initial.length === tools.length;
+  include(message);
+  const selected = () => tools.filter(t => !specialist.has(t.name) || active.has(t.name));
+  let expanded = selected().length === tools.length;
   const catalog = {
     name:catalogName,
     description:'If a needed capability is missing, call once to load all game tools, including art, music, story, levels, physics, code, testing, publishing, versions and planning.',
     parameters:{type:'object',properties:{},additionalProperties:false},
   };
   return {
-    schemas:() => expanded ? tools : [...initial,catalog],
+    include,
+    schemas:() => expanded ? tools : [...selected(),catalog],
     catalog:{...catalog, label:'创作工具目录', async execute() {
       expanded = true;
       return {content:[{type:'text',text:'All available tools are now listed.'}],details:{catalog:true}};
