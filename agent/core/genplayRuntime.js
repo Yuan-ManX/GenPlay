@@ -1,3 +1,4 @@
+import { creationRule } from '../../shared/campaignDesign.js';
 import { catalogName, toolScope } from './toolScope.js';
 import { runAction, runSession } from './agentKernel.js';
 import { fieldError } from './actionContract.js';
@@ -7,10 +8,12 @@ import { MODIFYING_TOOLS } from './undoManager.js';
 import { repairToolCall } from './argRepair.js';
 
 const workflow = [
+  'If a new user instruction arrives during creation, revise the remaining actions. Keep successful work and its checks. Skipped calls did not run. Do not repeat a creation to make an edit.',
   'Reply in the user’s language. Distinguish questions from requests to change a game.',
   'For creation, implement a playable core loop first. Pass the creative brief in description.',
   'Weave rules can require a previous event within two beats (after), remember a mark on run completion (remember), and gate later runs on it (requires). Pair each required mark with an attainable earning rule. Sync rule sky, voice and motion with gameplay.',
   'Use weave_world for 织境 or requests to create a game from a map of musical notes and custom event rules. Pass the original brief. For branching worlds set branching=true or specify voyage with a separate score for each chapter. A signal gate requires touching the beacon and winning.',
+  'For a new campaign with a requested action chain, use create_game.resonance and preserve the original description. Use forge_resonance only to branch an existing campaign. Pass only requested changes, keeping other settings intact. Never infer local history from simulation. Report trigger counts only from verification. returnMatched is a simulated revisit. Offer a verified alternative as an option and never apply it automatically.',
   'For 一局三变 use compare_feel. Use mode record for 录一局, 三局定手感 or 实玩进化. Use mode recap for 回顾实玩, 回顾三局 or questions about recorded runs. Describe both gains and regressions across the recorded rounds. Never substitute demo data. Keep the original intact.',
   'For next-run advice use compare_feel mode guide. Preserve the reported round, frame, action and outcome. A simulated move on the original is separate from results on the two variants. Never invent a move or choose a winner when the report has none.',
   'To turn recorded runs into 回声航路 use compare_feel mode echo. Open the existing score for a playable preview. Let the creator save from there. If no recording is available, explain how to record one.',
@@ -60,6 +63,9 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
     const tool = agent.tools.get(name);
     const validBag = raw && typeof raw === 'object' && !Array.isArray(raw);
     const { args } = tool && validBag ? repairToolCall(name,raw,agent.tools) : {args:{}};
+    if (name==='create_game' && !args.resonance && context?.chatMessage) {
+      args.resonance=creationRule(args.genre,context.chatMessage);
+    }
     if (tool?.parameters?.properties?.gameId && !args.gameId && state.lastGameId) args.gameId = state.lastGameId;
     if (remix && MODIFYING_TOOLS.has(name) && args.gameId === remix.source) args.gameId = remix.copy;
     delete args.sessionId;
@@ -155,7 +161,36 @@ function conversation(systemPrompt, history, message, previousTrial) {
   return [{role:'system',content:systemPrompt + '\n' + workflow}, ...recent, {role:'user',content:message}];
 }
 
-const newWork = new Set(['create_game','generate_game_template','remix_game','weave_world','import_game']);
+const newWork = new Set(['create_game','generate_game_template','remix_game','weave_world','forge_resonance','import_game']);
+
+// Build the provider view without changing the native history or breaking
+// tool-call/result pairs. Keep recent observations and condense older ones.
+function studioContext(messages,agent,turn) {
+  const {lastGameId,gameSnap,attempts}=turn.state;
+  const current=lastGameId && gameSnap?.id===lastGameId ? gameSnap : null;
+  const check=turn.checks.get(lastGameId);
+  const view=messages.filter(m=>m.role!=='assistant' || m.content.length);
+  if (attempts && view[0]?.role==='system') {
+    const focus={gameId:lastGameId,remainingActions:agent.maxSteps-attempts,
+      game:current ? agent._gameStateDigest(current) : undefined,
+      playtest:check && {seed:check.seed,duration:check.duration,summary:check.summary}};
+    view[0]={...view[0],content:view[0].content+'\n[Current studio state, supersedes earlier focus] '+JSON.stringify(focus)};
+  }
+  let room=12000;
+  for (let i=view.length-1;i>=0;i--) {
+    const entry=view[i];
+    if (entry.role!=='toolResult') continue;
+    const value=entry.content[0]?.text;
+    if (!value || (room-=value.length)>=0) continue;
+    let data;
+    try { data=JSON.parse(value); } catch { continue; }
+    if (!data || typeof data!=='object') continue;
+    const text=JSON.stringify({ok:data.ok,gameId:data.gameId,genre:data.genre,
+      summary:String(data.summary || data.error || '').slice(0,350),condensed:true});
+    view[i]={...entry,content:[{type:'text',text}]};
+  }
+  return view;
+}
 
 export async function runOnlineTurn(agent, request) {
   const { message, emit, history, systemPrompt, signal } = request;
@@ -168,9 +203,17 @@ export async function runOnlineTurn(agent, request) {
   const batchResults = new Map();
   let reply, stopped;
   const canRun = () => !stopped && turn.canRun();
+  const directions=agent.directions.open({sessionId:request.sessionId,emit,signal,canRun});
   try {
     if (canRun()) reply = await runSession({
-      provider:agent.provider, messages, signal, emit, canRun,
+      provider:agent.provider, messages, signal, emit, canRun, directions,
+      transformContext:history=>studioContext(history,agent,turn),
+      onDirection(changes) {
+        for (const change of changes) scope.include(change);
+        // A revised brief retires the original publish/delete intent. These
+        // operations need their own standalone instruction.
+        request.context.chatMessage='';
+      },
       tools:[...tools.map(tool => turn.asTool(tool)),scope.catalog], schemas:scope.schemas,
       admit(calls) {
         if (!canRun() || !calls.length) return [];
@@ -191,6 +234,10 @@ export async function runOnlineTurn(agent, request) {
       },
       async onResult(id,name,output) {
         if (stopped || output.details?.catalog) return;
+        if (directions?.pending() && output.details?.index===undefined) {
+          directions.skip();
+          return;
+        }
         const result = await turn.resolve(name,output);
         batchResults.set(id,result);
         if (!result.ok && newWork.has(name)) stopped = '未能创建新作品，后续操作已停止。';
@@ -214,6 +261,8 @@ export async function runOnlineTurn(agent, request) {
   } catch {
     // A broken connection can follow a successful write. Never replay that turn.
     stopped = '模型未完成回复，请检查模型配置、网络或服务限额。';
+  } finally {
+    directions?.close();
   }
   if (!reply) {
     const status = signal?.aborted ? '已停止。' : stopped || (state.failures >= 2
@@ -221,5 +270,5 @@ export async function runOnlineTurn(agent, request) {
     reply = [status,...state.toolResults.map(({tool,result}) =>
       toolLabel(tool) + ' · ' + (result.error || result.summary || (result.ok ? '完成' : '失败')))].join('\n');
   }
-  return { ...state, reply, turn };
+  return { ...state, reply, turn, directions:directions?.delivered };
 }

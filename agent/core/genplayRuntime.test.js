@@ -479,3 +479,106 @@ test('the online agent sees separate fixed-input and two-run results before answ
   assert.deepEqual(data.verification.returnTrial.map(r=>r.unlocked),[[],['ember']]);
   assert.equal(data.verification.ruleHits[1].hits,0);
 });
+
+test('an online design preserves the requested mechanics through a short model description',async t=>{
+  const requests=mockModel(t,[[['propose_design',{create_game:{genre:'adventure',description:'A quick treasure hunt'}}]]]);
+  let game;
+  const agent=createAgent({provider,gameService:{
+    create:async data=>(game={...data,id:'treasure',updatedAt:'v1'}),
+    getById:async id=>game?.id===id ? game : null,
+  }});
+  const send=message=>agent.handleMessage({sessionId:'hunt',message});
+  const draft=await send('Plan first create an adventure game, dash then crystal within 2 seconds for a shield, on return bonus');
+  const rule=draft.creationPlan.steps[0].action.params.resonance;
+  assert.equal(rule.span,2);
+  assert.equal(rule.returnGift,'bonus');
+  assert.equal(game,undefined);
+  const done=await send('Run plan');
+  assert.equal(done.creationPlan.status,'completed');
+  assert.deepEqual(game.config.resonance,rule);
+  assert.equal(requests.length,1);
+});
+
+test('a live direction skips old batch edits, preserves completed work and steers the next model call',async t=>{
+  const requests=mockModel(t,[
+    [['create_game',{genre:'adventure',description:'Dash then crystal for a shield'}],['tweak_params',{hp:1}]],
+    [['tweak_params',{hp:6}]], 'Adjusted.',
+  ]);
+  let game,turnId;
+  const writes=[];
+  const agent=createAgent({provider,gameService:{
+    create:async data=>(game={...data,id:'cave',updatedAt:'v1'}),
+    getById:async()=>game,
+    update:async (_,data)=>{ writes.push(data.config.player.hp);return game={...game,...data,updatedAt:'v2'}; },
+  }});
+  const events=[];
+  const result=await agent.handleMessage({sessionId:'live',message:'Create an adventure game',onEvent:event=>{
+    events.push(event);
+    if (event.type==='direction_open') turnId=event.turnId;
+    if (event.type==='tool_end' && event.tool==='create_game') {
+      assert.ok(agent.directions.submit({sessionId:'live',turnId,message:'Give me 6 HP and suggest a theme'}));
+    }
+  }});
+  assert.deepEqual(writes,[6]);
+  assert.equal(result.reply.startsWith('Adjusted.'),true);
+  assert.equal(result.currentGameId,'cave');
+  assert.deepEqual(result.directions,['Give me 6 HP and suggest a theme']);
+  assert.equal(events.find(e=>e.type==='direction_read').skipped,1);
+  const next=requests[1].messages;
+  assert.equal(next.at(-1).content,result.directions[0]);
+  assert.equal(next.filter(m=>m.role==='tool').length,2);
+  assert.match(next[0].content,/Current studio state.*cave/);
+  assert.match(next.at(-2).content,/Skipped/);
+  assert.ok(JSON.parse(next.at(-3).content).verification);
+  assert.ok(requests[1].tools.some(t=>t.function.name==='apply_style_theme'));
+  assert.equal(agent.memory.get('live').at(-2).content,result.directions[0]);
+});
+
+test('steering supersedes obsolete model text and actions before a new batch begins',async t=>{
+  const requests=mockModel(t,[
+    [['list_games',{}]],'Stale answer','Revised.',
+  ]);
+  let turnId,calls=0;
+  const agent=createAgent({provider,gameService:{list:async()=>{calls++;return [];}}});
+  const result=await agent.handleMessage({sessionId:'supersede',message:'List',onEvent:event=>{
+    if (event.type==='direction_open') turnId=event.turnId;
+    if (event.type==='plan') agent.directions.submit({sessionId:'supersede',turnId,message:'Just explain instead'});
+    if (event.type==='reply_token' && event.chunk==='Stale answer') agent.directions.submit({sessionId:'supersede',turnId,message:'Keep it short'});
+  }});
+  assert.equal(calls,0);
+  assert.equal(result.reply,'Revised.');
+  assert.equal(requests[2].messages.at(-1).content,'Keep it short');
+  assert.ok(!requests[2].messages.some(m=>m.content==='Stale answer'));
+  assert.deepEqual(result.toolTrace,[]);
+});
+
+test('a new session sees the focused game mechanics without needing earlier chat',async t=>{
+  const requests=mockModel(t,['Ready']);
+  const game={id:'reef',genre:'adventure',theme:{name:'深海秘境'},config:{resonance:{
+    chain:['dash','crystal'],span:3,gift:'guard',returnGift:'bonus',color:'ice',motion:'star',cue:'silent',
+  }}};
+  const agent=createAgent({provider,gameService:{getById:async()=>game}});
+  await agent.handleMessage({sessionId:'fresh',selectedGameId:game.id,message:'What changes when I return?'});
+  const context=requests[0].messages[0].content;
+  assert.match(context,/chain=dash>crystal@3s/);
+  assert.match(context,/returnGift=bonus/);
+  assert.match(context,/theme=深海秘境/);
+});
+
+test('an extended creation keeps tool pairs and latest observations when older detail is condensed',async t=>{
+  const requests=mockModel(t,[
+    [['inspect_level',{}]],[['inspect_level',{}]],[['inspect_level',{}]],'Ready',
+  ]);
+  let index=0;
+  const agent=createAgent({provider});
+  agent.tools.register({name:'inspect_level',description:'Show a generated level',
+    parameters:{type:'object',properties:{}},
+    execute:async()=>({ok:true,description:'x'.repeat(4850),summary:'Level '+(++index)})});
+  await agent.handleMessage({sessionId:'long',message:'Inspect three levels'});
+  const last=requests.at(-1).messages;
+  const results=last.filter(m=>m.role==='tool');
+  assert.deepEqual(results.map(m=>m.tool_call_id),last.flatMap(m=>m.tool_calls?.map(c=>c.id)||[]));
+  assert.equal(JSON.parse(results[0].content).condensed,true);
+  assert.equal(JSON.parse(results.at(-1).content).description.length,4850);
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).description.length,4850);
+});
