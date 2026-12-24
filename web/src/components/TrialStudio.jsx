@@ -106,7 +106,7 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
     let previous;
     let carry = 0;
     const draw = () => {
-      trial.draw(contexts);
+      trial.draw(contexts,tr);
       setView({ mode, pivot, frame: trial.frame, length: trial.length, ended: trial.ended, results: trial.results() });
     };
     const pause = () => {
@@ -191,7 +191,7 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
 
   const live = view?.mode === 'live';
   const actions = actionsFor(game.genre);
-  const labels = actionLabels;
+  const labels = {...actionLabels,shoot:engine.actionLabel || actionLabels.shoot};
   return (
     <div className="trial-stage" ref={stage} tabIndex={-1}>
       <p>{tr('《{name}》 · 三路共享操作和种子，只有{field}不同。',{name:game.name,field:tr(view?.results[0].label) || '…'})}</p>
@@ -274,14 +274,14 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
           {!evolution && <button className="btn-ghost" onClick={() => setDemoSeed(s => (s + 1) >>> 0)}>{tr("换一局 · #")}{seed}</button>}
           <div className="trial-pad">
             {actions.filter(a => labels[a]).map(action =>
-              <button key={action} aria-label={labels[action]}
+              <button key={action} aria-label={tr(labels[action])}
                 onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); controls.current.press(action); }}
                 onLostPointerCapture={() => controls.current.release(action)}
                 onPointerUp={() => controls.current.release(action)}
-                onPointerCancel={() => controls.current.release(action)}>{labels[action]}</button>)}
+                onPointerCancel={() => controls.current.release(action)}>{tr(labels[action])}</button>)}
           </div>
         </div>
-        <p>{move ? tr("试演只改变这段操作，不影响本组统计和草稿。") : engine.hint.replace(' · 回车 重开','') + '。接管后用新操作替换后续回放。'}
+        <p>{move ? tr("试演只改变这段操作，不影响本组统计和草稿。") : tr(engine.hint) + '。接管后用新操作替换后续回放。'}
           {evolution && '种子 ' + seed + ' · 在聊天中问「下一局怎么试」查看建议。'}
           {evolution && (evolution.echo ? tr("输入「回声航路」可重新试演乐谱。") : tr("每局至少录满 1 秒才能织成回声航路。"))}</p>
       </>}
