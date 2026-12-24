@@ -42,6 +42,7 @@ export class TaskPlanner {
   constructor() {
     this.intentRules = [
       { name:'agent_explain', pattern:asksForReview, args:['scope'] },
+      { name:'forge_resonance', pattern:/^(?:请|帮我|请帮我)?(?:创建|制作|新建|设计|生成|另存|把|将|修改|调整)?(?:共鸣分支|共鸣规则|动作连锁|共鸣限时|共鸣奖励)|^(?:create |forge |change |update )?(?:a )?resonance (?:branch|rule)/i, args:['gameId','brief'] },
       { name:'compare_feel', pattern:asksForPlayAdvice, args:['gameId'] },
       { name:'compare_feel', pattern:asksForEcho, args:['gameId'] },
       { name: 'weave_world', pattern: /^(?:织境|星灯渡口)$|(?:创建|新建|做|生成|设计).{0,18}织境|create (?:a )?(?:branching )?weave world/i, args: ['name','brief'] },
@@ -274,6 +275,7 @@ export class TaskPlanner {
   extractArgs(intentName, message, history = []) {
     const args = {};
     const historyGameId = this._extractRecentGameId(history);
+    if (intentName === 'forge_resonance') args.brief = message;
     if (intentName === 'compare_feel') {
       if (asksForEcho.test(message)) args.mode = 'echo';
       else if (asksForPlayAdvice.test(message)) args.mode = 'guide';
@@ -342,7 +344,7 @@ export class TaskPlanner {
       'remix_game', 'export_game', 'screenshot_game',
       'game_analytics', 'version_history',
       'edit_config_field', 'edit_script', 'manage_npc', 'manage_asset',
-      'play_test', 'compare_feel', 'ai_suggest',
+      'play_test', 'forge_resonance', 'compare_feel', 'ai_suggest',
       'manage_achievements', 'manage_scenes', 'manage_leaderboard',
       'translate_game', 'balance_game', 'manage_audio', 'generate_story',
       'profile_game', 'lint_scripts', 'control_runtime',
