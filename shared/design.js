@@ -1,6 +1,8 @@
+import { resonanceSchema } from './campaignDesign.js';
 // The workbench and the planner use the same editable subset of the studio tools.
+import { melodyField } from './weaveScore.js';
 import { listGenres } from '../agent/templates/gameTemplates.js';
-import { weaveTriggers, weaveEffects, weaveMotion, weaveSkies, weaveVoices, weaveGoals } from '../web/src/gameplay/weave.js';
+import { weaveMarks, weaveTriggers, weaveEffects, weaveMotion, weaveSkies, weaveVoices, weaveGoals } from '../web/src/gameplay/weave.js';
 
 const choice = values => ({type:'string',enum:values});
 const integer = (minimum,maximum) => ({type:'integer',minimum,maximum});
@@ -8,19 +10,24 @@ const record = (properties, required=[]) => ({type:'object',properties,required,
 const seed = integer(0,0xffffffff);
 const name = {type:'string',maxLength:60};
 const speed = {type:'number',minimum:0.01,maximum:100};
-const rule = record({
+export const weaveRuleSchema = record({
   when:choice(Object.keys(weaveTriggers)), every:integer(1,8),
+  after:{...choice(Object.keys(weaveTriggers)),description:'Require this prior event within two beats.'},
+  remember:{...choice(Object.keys(weaveMarks)),description:'Earn this permanent mark on completing the run.'},
+  requires:{...choice(Object.keys(weaveMarks)),description:'Require a mark from a previously completed run.'},
+  sky:{...choice(Object.keys(weaveSkies)),description:'Change the sky when triggered.'},
   then:choice(Object.keys(weaveEffects)), voice:choice(Object.keys(weaveVoices)),
   motion:choice(Object.keys(weaveMotion)),
 },['when','then']);
 
 export const designActions = {
   create_game:record({name, genre:choice(listGenres().map(g=>g.key)),
-    description:{type:'string',maxLength:500}},['genre','description']),
-  weave_world:record({name, brief:{type:'string',maxLength:500}, goal:choice(Object.keys(weaveGoals)), tempo:integer(60,160),
+    description:{type:'string',maxLength:500},resonance:resonanceSchema},['genre','description']),
+  forge_resonance:record(resonanceSchema.properties),
+  weave_world:record({name, melody:melodyField, brief:{type:'string',maxLength:500}, goal:choice(Object.keys(weaveGoals)), tempo:integer(60,160),
     sky:choice(Object.keys(weaveSkies)), voice:choice(Object.keys(weaveVoices)),
     motion:choice(Object.keys(weaveMotion)), branching:{type:'boolean'},
-    rules:{type:'array',minItems:1,maxItems:5,items:rule}},['goal','tempo','rules']),
+    rules:{type:'array',minItems:1,maxItems:5,items:weaveRuleSchema}},['goal','tempo','rules']),
   apply_style_theme:record({theme:choice(['retro_pixel','cyberpunk','sakura','arcade','sunset','ocean','forest'])},['theme']),
   tweak_params:record({speed,hp:integer(1,10000),enemySpeed:speed,enemyHp:integer(1,10000),
     difficulty:choice(['easy','normal','hard','hell'])}),
@@ -29,3 +36,11 @@ export const designActions = {
 };
 
 export const designSchema = record(designActions);
+
+// Only a complete, unstarted design can be reproduced in a private playfield.
+const previewActions=new Set(['create_game','weave_world','forge_resonance','apply_style_theme','tweak_params','play_test']);
+export function canRehearse(plan) {
+  return plan?.status==='ready' && plan.steps.length>1 &&
+    plan.steps.at(-1).action?.name==='play_test' &&
+    plan.steps.every(s=>s.status==='pending' && previewActions.has(s.action?.name));
+}

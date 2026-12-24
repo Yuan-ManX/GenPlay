@@ -38,7 +38,7 @@ const TOOL_ACTION_LABELS = {
   create_game: '创建游戏', list_games: '查看作品库', creative_ideate: '构思玩法',
   search_asset_library: '搜索素材', delete_game: '删除作品', explore_community: '探索社区',
   dispatch_crew: '编排创作蓝图', import_game: '导入作品', agent_explain: '回顾创作过程',
-  weave_world: '编排航路', generate_game_template: '创建玩法草稿', undo_redo: '撤销与重做',
+  forge_resonance: '共鸣分支', weave_world: '编排航路', generate_game_template: '创建玩法草稿', undo_redo: '撤销与重做',
   recall_memory: '查找创作记忆', manage_community: '管理社区',
 };
 
