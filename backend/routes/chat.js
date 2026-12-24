@@ -34,6 +34,8 @@ export function chatRoutes(agentService) {
   router.delete('/sessions/:id', c.deleteSession);
   router.post('/', validateBody({ required: ['message'] }), c.chat);
   // SSE streaming chat: lifecycle events (plan/tool_start/tool_end/reply/done).
+  router.post('/rehearse', validateBody({ required:['sessionId','planId'] }), c.rehearse);
+  router.post('/steer', validateBody({ required:['sessionId','turnId','message'] }), c.steer);
   router.post('/stream', validateBody({ required: ['message'] }), c.stream);
 
   return router;

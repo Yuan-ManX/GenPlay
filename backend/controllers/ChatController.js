@@ -52,6 +52,20 @@ export class ChatController {
     }
   };
 
+  rehearse = async (req,res,next) => {
+    const controller=new AbortController();
+    res.once('close',()=>controller.abort());
+    try {
+      const result=await this.service.rehearse(req.body,controller.signal);
+      if (!controller.signal.aborted) res.status(result.ok ? 200 : 409).json(result);
+    } catch(error) { next(error); }
+  };
+
+  steer = (req,res) => {
+    const accepted=this.service.steer(req.body);
+    res.status(accepted ? 202 : 409).json({ok:accepted});
+  };
+
   listTools = async (req, res, next) => {
     try {
       res.json({ ok: true, tools: this.service.listTools() });
