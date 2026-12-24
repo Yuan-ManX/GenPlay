@@ -3,7 +3,7 @@ import { getEngine } from './registry.js';
 // Change one physical quantity per run. Each lane owns its clock and random sequence.
 const profiles = {
   shooter:    ['player', 'speed', 4.6, '移速', '精细走位', '迅捷闪避'],
-  adventure:  ['coin', 'speed', 1.2, '金币落速', '悠然收集', '极速接取'],
+  adventure:  ['coin', 'speed', 1.2, '水晶移速', '悠然收集', '极速接取'],
   platformer: ['player', 'jumpForce', 11, '起跳力度', '低跳', '高跳'],
   racing:     ['obstacle', 'speed', 3.2, '障碍速度', '巡航', '疾驰'],
   breakout:   ['ball', 'speed', 4, '球速', '慢弧线', '快反弹'],
@@ -58,9 +58,9 @@ export function createLane(genre, variant, seed) {
       frame++;
       engine.update(state, input);
     },
-    draw(ctx) {
+    draw(ctx, tr) {
       ctx.save();
-      engine.render(state, ctx);
+      engine.render(state, ctx, tr);
       ctx.restore();
     },
     report() {
@@ -110,7 +110,7 @@ export function createTrial(game, seed = trialSeed, steps) {
       }
       while (frame < end) step(tape[frame]);
     },
-    draw(contexts) { lanes.forEach((lane, i) => lane.draw(contexts[i])); },
+    draw(contexts, tr) { lanes.forEach((lane, i) => lane.draw(contexts[i], tr)); },
     results() { return lanes.map(lane => lane.report()); },
   };
 }

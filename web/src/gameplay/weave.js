@@ -9,9 +9,10 @@ export const weaveMotion = { ripple: '涟漪', burst: '星芒', orbit: '环绕' 
 export const weaveGoals = { path: '依序点亮', open: '自由采集', survive: '守住 20 秒' };
 export const weaveTriggers = { light: '点亮星点', beat: '每四拍', dash: '冲刺时', hit: '受到撞击' };
 export const weaveEffects = { shield: '获得护盾', slow: '减速暗星', score: '加 5 分', pull: '吸引星点', clear: '清空暗星' };
+export const weaveMarks = { ember:'余烬', pearl:'月珠', leaf:'青叶' };
 export const weaveVoices = { bell: '风铃', reed: '芦笛', bass: '低音' };
 const weavePath = [[16,60],[27,29],[39,48],[51,73],[63,38],[74,21],[84,54],[92,32]];
-const weaveNotes = ['C4','D4','E4','G4','A4','C5','D5','E5'];
+export const weaveNotes = ['C4','D4','E4','G4','A4','C5','D5','E5'];
 const weaveDefaults = [{ when: 'light', then: 'slow' }, { when: 'dash', then: 'pull' }];
 const weaveLimit = (n, min, max) => Math.max(min, Math.min(max, n));
 const weaveChoice = (options, v, fallback) => typeof v === 'string' && Object.hasOwn(options, v) ? v : fallback;
@@ -30,8 +31,12 @@ export function weaveConfig(input = {}) {
     tempo: weaveLimit(Math.round(Number(data.tempo) || 100), 60, 160),
     route: (route.length >= 3 ? route : weavePath).map(([x,y]) =>
       [weaveLimit(Math.round(x), 6, 94), weaveLimit(Math.round(y), 15, 82)]),
-    rules: rules.map(({ when, then, every, voice, motion }) => ({
+    rules: rules.map(({ when, then, every, voice, motion, after, remember, requires, sky }) => ({
       when, then,
+      ...(weaveChoice(weaveTriggers,after) ? {after} : {}),
+      ...(weaveChoice(weaveMarks,remember) ? {remember} : {}),
+      ...(weaveChoice(weaveMarks,requires) ? {requires} : {}),
+      ...(weaveChoice(weaveSkies,sky) ? {sky} : {}),
       ...(Number.isInteger(every) && every > 1 && every <= 8 ? {every} : {}),
       ...(weaveChoice(weaveVoices,voice) ? {voice} : {}),
       ...(weaveChoice(weaveMotion,motion) ? {motion} : {}),
@@ -100,7 +105,8 @@ export function weaveMemory(id) {
   try {
     const v = id && JSON.parse(localStorage.getItem('genplay:weave:' + id));
     if (v && Number.isSafeInteger(v.runs) && Number.isSafeInteger(v.wins) && v.wins >= 0 && v.wins <= v.runs) {
-      return { runs: v.runs, wins: v.wins, rescued: !!v.rescued, lastWin: !!v.lastWin,
+      const marks = Object.keys(weaveMarks).filter(k=>Array.isArray(v.marks) && v.marks.includes(k));
+      return { ...(marks.length ? {marks} : {}), runs: v.runs, wins: v.wins, rescued: !!v.rescued, lastWin: !!v.lastWin,
         ...(Number.isInteger(v.chapter) && v.chapter >= 0 && v.chapter <= weaveMaxBranches ? { chapter:v.chapter } : {}) };
     }
   } catch { /* Storage is optional in standalone files. */ }
@@ -111,6 +117,8 @@ function weaveEnd(s, won) {
   s.over = true;
   s.won = s.solved = won;
   const m = s.memory;
+  // A mark is earned only at the end of a run. Unlocks apply on the next start.
+  if (s.pendingMarks.length) m.marks = [...(m.marks || []),...s.pendingMarks];
   m.runs++;
   if (won) m.wins++;
   m.lastWin = won;
@@ -126,7 +134,7 @@ function weaveEnd(s, won) {
   }
   if (s.worldId) {
     try { localStorage.setItem('genplay:weave:' + s.worldId, JSON.stringify(m)); }
-    catch { s.line += '（无法存档）'; }
+    catch { s.saveFailed = true; }
   }
 }
 
@@ -134,6 +142,12 @@ function weaveFire(s, trigger) {
   const count = ++s.events[trigger];
   for (const rule of s.spec.rules) {
     if (rule.when !== trigger || count % (rule.every || 1)) continue;
+    if (rule.requires && !s.memory.marks?.includes(rule.requires)) continue;
+    if (rule.after && !(s.frame - s.lastEvent[rule.after] <= 7200 / s.spec.tempo)) continue;
+    if (rule.remember && !s.memory.marks?.includes(rule.remember) && !s.pendingMarks.includes(rule.remember)) {
+      s.pendingMarks.push(rule.remember);
+    }
+    if (rule.sky) s.sky = rule.sky;
     s.onRule?.(rule,s.frame);
     if (rule.motion) s.rings.push({x:s.player.x,y:s.player.y,at:s.frame,motion:rule.motion});
     if (rule.voice) {
@@ -148,6 +162,8 @@ function weaveFire(s, trigger) {
     s.flash = weaveTriggers[trigger] + ' · ' + weaveEffects[rule.then];
     s.flashUntil = s.frame + 64;
   }
+  // Update last so a repeated trigger needs two distinct events.
+  s.lastEvent[trigger] = s.frame;
 }
 
 function weaveDistance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
@@ -166,6 +182,7 @@ export default {
     const W = canvas.width, H = canvas.height;
     const rescued = memory.rescued;
     return {
+      lastEvent:{}, pendingMarks:[], sky:spec.sky,
       chapters, chapter, title, beacon, signal:false, events:{light:0,beat:0,hit:0,dash:0},
       W, H, spec, worldId, memory, rescued, frame: 0, score: 0, over: false, started: false,
       player: { x: W * 0.06, y: H * 0.46, hp: 3 },
@@ -261,9 +278,9 @@ export default {
   audio(s, runtime) {
     for (const sound of s.sounds.splice(0)) runtime.playNote(sound.note, sound.voice || s.spec.voice, sound.soft);
   },
-  render(s, ctx) {
+  render(s, ctx, tr = value=>value) {
     const { W, H, player: p, frame, memory } = s;
-    const [,night,horizon,mint,gold] = weaveSkies[s.spec.sky];
+    const [,night,horizon,mint,gold] = weaveSkies[s.sky || s.spec.sky];
     const circle = (x,y,r,color,outline = false) => {
       ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
       if (outline) { ctx.strokeStyle = color; ctx.stroke(); }
@@ -278,6 +295,7 @@ export default {
     ctx.fillStyle = sky; ctx.fillRect(0,0,W,H);
     for (let i=0;i<88;i++) circle(i*337%W,(i*i*127)%H,0.6+(i%4)*.28,'#ffffff55');
     for (let i=0;i<Math.min(12,memory.wins);i++) circle(18+i*13,44,3,gold);
+    if (memory.marks?.length) text(memory.marks.map(k=>tr(weaveMarks[k])).join(' · '),W-16,45,12,gold,'right');
     if (memory.wins >= 3) {
       ctx.fillStyle = night;
       ctx.fillRect(W-88,255,18,76);
@@ -323,17 +341,25 @@ export default {
     circle(fx,fy,16,'#ffffff25'); circle(fx,fy,8,'#fff'); circle(fx-3,fy,1.5,night); circle(fx+3,fy,1.5,night);
     if (s.beacon && !s.signal) {
       circle(s.friend.x,s.friend.y,18+Math.sin(frame/13)*3,'#fff',true);
-      text('信标',s.friend.x,s.friend.y-25,13,'#fff','center');
-    } else if (!s.rescued) text('小灯',fx,fy-17,12,'#fff','center');
+      text(tr('信标'),s.friend.x,s.friend.y-25,13,'#fff','center');
+    } else if (!s.rescued) text(tr('小灯'),fx,fy-17,12,'#fff','center');
     s.trail.forEach((v,i)=>circle(v.x,v.y,1+i*.26,mint+'60'));
     if (s.shield) circle(p.x,p.y,19,mint,true);
     circle(p.x,p.y,11,s.invuln ? gold : mint); circle(p.x,p.y,5,night);
     text('♥'.repeat(Math.max(0,p.hp)),15,26,17,'#ff93aa');
-    const chapterLabel = s.chapters.length > 1 ? s.title + ' · ' : '';
-    text(chapterLabel+weaveGoals[s.spec.goal]+'   '+(s.spec.goal==='survive'?Math.ceil((1200-frame)/60)+' s':s.count+' / '+s.lights.length),W/2,26,15,'#fff','center',W-212);
-    text(s.over ? (s.won?'归港成功':'航行结束') : s.signal ? '信标已亮' : s.cooldown ? '冲刺冷却中' : '冲刺就绪',W-16,26,13,mint,'right');
+    const chapterLabel = s.chapters.length > 1 ? (s.chapter ? s.title : tr(s.title)) + ' · ' : '';
+    text(chapterLabel+tr(weaveGoals[s.spec.goal])+'   '+(s.spec.goal==='survive'?Math.ceil((1200-frame)/60)+' s':s.count+' / '+s.lights.length),W/2,26,15,'#fff','center',W-212);
+    text(tr(s.over ? (s.won?'归港成功':'航行结束') : s.signal ? '信标已亮' : s.cooldown ? '冲刺冷却中' : '冲刺就绪'),W-16,26,13,mint,'right');
     ctx.fillStyle=night; ctx.fillRect(0,H-46,W,46);
-    text('小灯  /  '+(s.flashUntil>frame && !s.over ? s.flash : s.line),16,H-18,15,'#fff','left',W-175);
-    text('航行 '+memory.runs+' · 归港 '+memory.wins,W-14,H-18,13,gold,'right');
+    let line = s.line;
+    if (s.flashUntil>frame && !s.over) line = s.flash.split(' · ').map(part=>tr(part)).join(' · ');
+    else if (s.over && s.nextTitle) {
+      const gate = !s.won ? 'loss' : s.signal ? 'signal' : 'win';
+      line = tr(weaveGates[gate])+' · '+tr('下一站')+' '+(memory.chapter ? s.nextTitle : tr(s.nextTitle));
+    } else if (s.over || s.line!==s.chapters[s.chapter].line) line = tr(s.line);
+    if (s.over && s.pendingMarks.length) line += ' · '+tr('留下印记')+' '+s.pendingMarks.map(k=>tr(weaveMarks[k])).join(' / ');
+    if (s.saveFailed) line = tr('本机存储不可用');
+    text(tr('小灯')+'  /  '+line,16,H-18,15,'#fff','left',W-175);
+    text(tr('航行')+' '+memory.runs+' · '+tr('归港次数')+' '+memory.wins,W-14,H-18,13,gold,'right');
   },
 };
