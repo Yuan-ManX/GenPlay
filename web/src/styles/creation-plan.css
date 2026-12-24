@@ -39,3 +39,32 @@
 .gp-design-rules { width:100%; }
 .gp-design-rules > button { margin-top:6px; }
 .gp-design-rule button { align-self:end; }
+.gp-plan .gp-try-plan { color:var(--accent-light); border-color:var(--accent); background:var(--accent-soft); font-weight:650 }
+.gp-rehearsal {
+  margin:auto; padding:15px; width:min(700px,96vw); max-height:96dvh; overflow-y:auto; overscroll-behavior:contain;
+  background:var(--surface); color:var(--text); border:1px solid var(--border-strong);
+  border-radius:18px; box-shadow:0 25px 90px #0009; font-size:14px;
+}
+.gp-rehearsal::backdrop { background:#090706db }
+.gp-rehearsal :is(header,footer),.gp-rehearsal-stats { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.gp-rehearsal header { margin-bottom:12px }
+.gp-rehearsal footer { margin-top:12px }
+.gp-rehearsal header strong,.gp-rehearsal footer small { margin-right:auto }
+.gp-rehearsal :is(header,footer) button:not(.btn-primary) {
+  color:inherit; font:inherit; border-radius:9px; padding:7px 10px; border:1px solid var(--border); background:var(--surface-2); cursor:pointer;
+}
+.gp-rehearsal header div { display:flex; gap:4px }
+.gp-rehearsal header div button[aria-pressed=true]:not(.btn-primary) { border-color:var(--accent); color:var(--accent-light); background:var(--accent-soft) }
+.gp-rehearsal-stats,.gp-rehearsal small { color:var(--text-dim); font-size:12px; font-variant-numeric:tabular-nums }
+.gp-rehearsal-stats:not(:empty) { margin:10px 0; gap:6px 14px }
+.gp-rehearsal-stats strong { color:var(--accent-light) }
+.gp-rehearsal [role=alert] { color:#ffb8ac }
+.gp-rehearsal .game-preview { max-width:93dvh; margin:auto }
+@media(max-width:480px) {
+  .gp-rehearsal { padding:10px }
+  .gp-rehearsal header { margin-bottom:8px }
+  .gp-rehearsal .preview-foot { padding:8px 11px; gap:6px }
+  .gp-rehearsal footer { position:sticky; bottom:-10px; padding:8px 0; margin:2px 0 -8px; background:var(--surface) }
+  .gp-rehearsal footer small { flex:1 1 72px }
+  .gp-rehearsal-stats:not(:empty) { margin:6px 0 }
+}

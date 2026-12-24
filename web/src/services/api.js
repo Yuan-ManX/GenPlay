@@ -78,6 +78,12 @@ export const api = {
   chat: (message, sessionId) =>
     request('/chat', { method: 'POST', body: JSON.stringify({ message, sessionId }) }),
   // SSE streaming chat with realtime lifecycle events.
+  rehearse: (sessionId,planId,signal) => request('/chat/rehearse',{
+    method:'POST',body:JSON.stringify({sessionId,planId}),signal,
+  }),
+  steer: (sessionId,turnId,message) => request('/chat/steer',{
+    method:'POST',body:JSON.stringify({sessionId,turnId,message}),
+  }),
   chatStream: (message, sessionId, handlers) => chatStream(message, sessionId, handlers),
   listChatTools: () => request('/chat/tools'),
   listSessions: () => request('/chat/sessions'),

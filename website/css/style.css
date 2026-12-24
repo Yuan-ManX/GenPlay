@@ -293,3 +293,5 @@ pre{padding:15px;font-size:14px;background:#0c0d10;border-radius:12px;overflow:a
 @media(prefers-reduced-motion:reduce){
   *,*:after,html{scroll-behavior:auto;animation:none!important;transition:none!important}
 }
+
+#pads .ability{margin-inline-start:auto;flex:0 0 auto;min-width:68px;background:var(--accent);color:#201307;font-weight:700}

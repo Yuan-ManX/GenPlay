@@ -1,4 +1,7 @@
-import { t } from './locales.js';
+import { setupPlayfield, bindGamePointer } from '../games/engine.js';
+import { createAudioRuntime } from '../games/audio.js';
+import { arcadeMessages } from '../games/arcadeMessages.js';
+import { t, lang } from './locales.js';
 import platformer from '../games/platformer.js';
 import racing from '../games/racing.js';
 import adventure from '../games/adventure.js';
@@ -15,9 +18,17 @@ const ctx = canvas.getContext('2d');
 const pads = dialog.querySelector('#pads');
 const overlay = dialog.querySelector('#resume');
 const toggle = dialog.querySelector('#pause');
-const [horizon,neon,grove] = document.querySelectorAll('.scene img');
+const [,neon] = document.querySelectorAll('.scene img');
 const {width:W,height:H} = canvas;
 const step = 1000 / 60;
+let field, unbind;
+const audio = createAudioRuntime();
+function gameText(key) {
+  if (key==='冲刺') return t('dash');
+  if (key==='得分') return t('score');
+  if (key==='重新开始') return t('restart');
+  return arcadeMessages[key]?.[['en','ja','ko','es'].indexOf(lang)] ?? key;
+}
 let game, engine, state, race, frame, last, accumulated;
 let scoreKey, best;
 let input = {};
@@ -26,11 +37,8 @@ let mode = 'closed';
 
 const sprites = {
   cat: ['.w....w.','.wo..ow.','.wwwwww.','wwdwwdww','wwwppwww','.wwwwww.','oooroooo','.ww..ww.'],
-  bot: ['..rrrr..','.rrrrrr.','rrrrrrrr','rdwrrwdr','rddrrddr','rrrrrrrr','.r.rr.r.','r......r'],
   coin: ['..yyyy..','.yooooy.','yoyyyroy','yoyyyroy','yoyyyroy','yoyyyroy','.yooooy.','..yyyy..'],
-  ship: ['...w....','...ww...','..wbb...','..wbbw..','.rwwwwr.','rrwwwwrr','r.oooo.r','..y..y..'],
   car: ['..rrrr..','.ryrryr.','.rddddr.','drrrrrrd','.rrrrrr.','drbbbbrd','drddddrd','.ryrryr.'],
-  knight: ['...oo...','..wwww..','.wwwwwb.','.bddddd.','.wwdwdw.','ooowwwo.','o.bwwb.o','..w..w..'],
 };
 const colors = {w:'#fff9ef',o:'#ff881d',d:'#141224',p:'#fc9195',r:'#ff4a57',y:'#ffea64',b:'#5feaff'};
 function box(x,y,w,h,color) {
@@ -51,51 +59,21 @@ function label(value,x,y,size=20) {
   ctx.fillStyle = '#fff';
   ctx.fillText(value,x,y);
 }
-function drawPlatform(s) {
-  if (horizon.naturalWidth) {
-    const width = H*horizon.naturalWidth/horizon.naturalHeight;
-    ctx.drawImage(horizon,-(width-W)*.76,H*.01,width,H);
-    box(0,0,W,H,'#10162b44');
+function drawRace(s) {
+  if (neon.naturalWidth) ctx.drawImage(neon,-257,0,916,H);
+  box(0,0,W,H,'#090822ce');
+  for (let i=0;i<s.lanes;i++) {
+    if (i===s.lane) box(s.laneW*i,0,s.laneW,H,'#599eff24');
   }
-  ctx.save();
-  ctx.translate(-Math.round(s.camX),0);
-  s.platforms.forEach(p => {
-    box(p.x,p.y,p.w,p.h,'#221b30');
-    box(p.x,p.y,p.w,6,'#ff9b33');
-    box(p.x,p.y+6,p.w,5,'#af4e24');
+  for (let i=1;i<s.lanes;i++) for (let y=-40;y<H;y+=40) box(s.laneW*i,y+s.scrollY,4,21,'#c9aaff99');
+  box(0,0,6,H,'#ee46ab');
+  box(W-6,0,6,H,'#43d9ff');
+  s.obstacles.forEach(e=>{
+    box(e.x-3,e.y+4,36,26,'#fb4f67');
+    box(e.x,e.y+4,30,15,'#1c1434');
+    box(e.x,e.y+9,30,5,'#ffcf75');
   });
-  s.enemies.forEach(e=>sprite('bot',e.x,e.y,3.5));
-  s.coins.forEach(c=>sprite('coin',c.x-10,c.y-10,2.5));
-  sprite('cat',s.player.x,s.player.y);
-  ctx.restore();
-}
-function drawAction(s) {
-  if (game==='racing') {
-    if (neon.naturalWidth) ctx.drawImage(neon,-257,0,916,H);
-    box(0,0,W,H,'#090822ce');
-    for (let i=0;i<s.lanes;i++) {
-      if (i===s.lane) box(s.laneW*i,0,s.laneW,H,'#599eff24');
-    }
-    for (let i=1;i<s.lanes;i++) for (let y=-40;y<H;y+=40) box(s.laneW*i,y+s.scrollY,4,21,'#c9aaff99');
-    box(0,0,6,H,'#ee46ab');
-    box(W-6,0,6,H,'#43d9ff');
-    s.obstacles.forEach(e=>{
-      box(e.x-3,e.y+4,36,26,'#fb4f67');
-      box(e.x,e.y+4,30,15,'#1c1434');
-      box(e.x,e.y+9,30,5,'#ffcf75');
-    });
-    sprite('car',s.player.x,s.player.y,5);
-    return;
-  }
-  if (game==='adventure' && grove.naturalWidth) {
-    ctx.drawImage(grove,-246,0,906,H);
-    box(0,0,W,H,'#032123a8');
-  }
-  for(let i=0;i<70;i++) box((i*173)%W,(i*37+s.frame/3)%H,2,2,'#ffffff77');
-  s.enemies.forEach(e=>sprite('bot',e.x,e.y,3.25));
-  s.coins?.forEach(c=>sprite('coin',c.x-10,c.y-10,2.5));
-  s.bullets?.forEach(b=>box(b.x,b.y,4,10,'#ffe97c'));
-  sprite(game==='shooter'?'ship':'knight',s.player.x,s.player.y);
+  sprite('car',s.player.x,s.player.y,5);
 }
 function drawBoard(s) {
   if (game==='snake') {
@@ -135,9 +113,9 @@ function drawBoard(s) {
   }
 }
 function draw() {
-  box(0,0,W,H,game==='adventure'?'#0b393c':'#17152c');
-  if (game==='platformer') drawPlatform(state);
-  else if (['adventure','racing','shooter'].includes(game)) drawAction(state);
+  if (engine.resolution) return engine.render(state,ctx,gameText);
+  box(0,0,W,H,'#17152c');
+  if (game==='racing') drawRace(state);
   else drawBoard(state);
   const scoreX = game === 'snake' && (state.food.y < 3 && state.food.x < 7 ||
     state.body.some(p=>p.y<3 && p.x<7)) ? W-73 : 73;
@@ -158,6 +136,7 @@ function show(status) {
   toggle.hidden = status !== 'running';
   overlay.hidden = status === 'running';
   if (status === 'running') {
+    if (engine.audio) audio.unlock();
     canvas.focus({preventScroll:true});
     last = performance.now();
     if (game==='snake') state.lastTime=last;
@@ -183,7 +162,7 @@ function tick(time) {
     // Keep short taps that begin and end between two animation frames.
     engine.update(state,{...input,...taps});
     taps = {};
-    if (game==='platformer') state.player.x=Math.max(0,state.player.x);
+    engine.audio?.(state,audio);
     accumulated -= step;
     if (state.over || state.won || state.solved) {
       draw();
@@ -199,15 +178,11 @@ function reset() {
     maze:{grid:{cols:11,rows:7,cellSize:42}},
     racing:{player:{lanes:race?.lanes ?? 3},obstacle:{speed:3.2*(race?.speed ?? 100)/100,spawnEvery:35}},
     rhythm:{track:{noteSpeed:2},song:{bpm:60}},
-    adventure:{coin:{spawnEvery:40,speed:2.6}},
-    platformer:{platform:{count:12},enemy:{spawnEvery:90}},
+    shooter:{player:{hp:3}},
+    platformer:{platform:{count:8}},
   };
-  state=engine.init(canvas,config[game]);
+  state=engine.init(field,config[game],engine.relayGenre ? 'demo-'+game : undefined);
   if (game==='racing') state.player.x=(state.lane+.5)*state.laneW-state.player.w/2;
-  if (game==='platformer') {
-    state.coins.push({x:155,y:220,r:9},{x:325,y:188,r:9});
-    state.enemies.push({x:485,y:state.groundY-28,w:28,h:28,vx:-1.4});
-  }
   draw();
 }
 function press(key) {
@@ -226,6 +201,11 @@ function start() {
 export function play(genre,title,id,settings) {
   game=genre;
   engine=engines[game];
+  field=setupPlayfield(canvas,engine,engine.resolution ? undefined : {width:W,height:H});
+  unbind?.();
+  unbind=bindGamePointer(canvas,engine,(...args)=>{
+    if(mode==='running') engine.onPointer?.(state,...args);
+  });
   race=settings;
   scoreKey='genplay.best.'+game+(game==='racing'?'.'+(race?.lanes??3)+'.'+(race?.speed??100):'');
   best=null;
@@ -236,15 +216,17 @@ export function play(genre,title,id,settings) {
   updateBest();
   overlay.querySelector('img').src='art/cover-'+id+'.webp';
   dialog.querySelector('h2').textContent=title;
-  dialog.querySelector('#hint').textContent=t(game)+(race?' · '+race.speed+'% · '+t('lanes')+' '+race.lanes:'');
-  canvas.setAttribute('aria-label',title+' · '+t(game));
+  const hint=engine.resolution ? gameText(engine.hint) : t(game);
+  dialog.querySelector('#hint').textContent=hint+(race?' · '+race.speed+'% · '+t('lanes')+' '+race.lanes:'');
+  canvas.setAttribute('aria-label',title+' · '+hint);
   pads.replaceChildren();
-  const controls={left:'←',up:'↑',down:'↓',right:'→',jump:t('jump'),shoot:t('shoot'),lane0:'D',lane1:'F',lane2:'J',lane3:'K'};
+  const controls={left:'←',up:'↑',down:'↓',right:'→',jump:t('jump'),shoot:engine.actionLabel ? gameText(engine.actionLabel) : t('shoot'),lane0:'D',lane1:'F',lane2:'J',lane3:'K'};
   const directions=['left','up','down','right'];
-  const layout={racing:['left','right'],platformer:['left','right','jump'],puzzle:[],rhythm:['lane0','lane1','lane2','lane3'],shooter:[...directions,'shoot']};
+  const layout={racing:['left','right'],platformer:['left','right','jump'],puzzle:[],rhythm:['lane0','lane1','lane2','lane3'],adventure:[...directions,'shoot'],shooter:[...directions,'shoot']};
   for(const key of layout[game] || directions) {
     const button=document.createElement('button');
     button.textContent=controls[key];
+    if (key==='shoot' || key==='jump') button.className='ability';
     button.onpointerdown=e=>{
       e.preventDefault();
       button.setPointerCapture(e.pointerId);
@@ -276,8 +258,3 @@ dialog.addEventListener('keyup',e=>{
   const key=engine.keys[e.key] || engine.keys[e.key.toLowerCase()];
   if(key&&game!=='rhythm') input[key]=false;
 });
-canvas.onpointerdown=e=>{
-  if(mode!=='running'||!engine.onPointer) return;
-  const rect=canvas.getBoundingClientRect();
-  engine.onPointer(state,(e.clientX-rect.left)*W/rect.width,(e.clientY-rect.top)*H/rect.height);
-};

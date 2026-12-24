@@ -8,7 +8,12 @@ export default defineConfig({
   plugins: [react()],
   build: {
     rollupOptions: {
-      output: { manualChunks: { translations: [fileURLToPath(new URL('./src/i18n/messages.js', import.meta.url))] } },
+      output: {
+        manualChunks: {
+          translations: [fileURLToPath(new URL('./src/i18n/messages.js', import.meta.url))],
+          gameplay: [fileURLToPath(new URL('./src/gameplay/registry.js', import.meta.url))],
+        },
+      },
     },
   },
   preview: studio,
