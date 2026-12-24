@@ -1,0 +1,98 @@
+import { createAudioRuntime } from '../gameplay/audio.js';
+import { useEffect, useRef } from 'react';
+import { useI18n } from '../i18n/Language.jsx';
+import '../styles/weave.css';
+import {
+  drawResonanceCue, resonanceColors, resonanceEvents, resonanceFields,
+} from '../gameplay/resonance.js';
+
+const fieldNames={gift:'首次奖励',returnGift:'重访奖励',motion:'动效',color:'色彩',cue:'音效'};
+const colors={amber:'琥珀',ice:'冰蓝',rose:'玫红',jade:'翡翠'};
+
+function FeedbackPreview({rule,muted,reducedMotion}) {
+  const tr=useI18n();
+  const canvas=useRef(null);
+  const audio=useRef(null);
+  const raf=useRef(null);
+  function draw(frame) {
+    const c=canvas.current.getContext('2d');
+    c.clearRect(0,0,152,120);
+    c.save();
+    c.translate(76,60);
+    c.scale(1.45,1.45);
+    drawResonanceCue(c,rule.motion,resonanceColors[rule.color],frame);
+    c.restore();
+  }
+  useEffect(()=>{
+    draw(12);
+    return ()=>cancelAnimationFrame(raf.current);
+  },[rule]);
+  useEffect(()=>()=>audio.current?.dispose(),[]);
+  function preview() {
+    if(!muted && rule.cue!=='silent') {
+      audio.current??=createAudioRuntime();
+      audio.current.unlock();
+      audio.current.playSfx(rule.cue);
+    }
+    if(reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    cancelAnimationFrame(raf.current);
+    const start=performance.now();
+    function render(time) {
+      const frame=Math.max(0,(time-start)*.06);
+      if(frame>=36) {draw(12); return;}
+      draw(frame);
+      raf.current=requestAnimationFrame(render);
+    }
+    raf.current=requestAnimationFrame(render);
+  }
+  return <button type="button" className="relay-cue" onClick={preview}>
+    <canvas width="152" height="120" ref={canvas} aria-hidden="true"/>
+    <span>▶ {tr('预览反馈')}</span>
+  </button>;
+}
+
+
+export function RuleControls({genre,rule,change,muted,reducedMotion}) {
+  const tr=useI18n();
+  const fields=resonanceEvents[genre];
+  return <>
+      <div className="weave-row">
+        <strong>{tr('动作连锁')}</strong>
+        <button type="button" disabled={rule.chain.length>=4}
+          onClick={()=>change({chain:[...rule.chain,rule.chain.at(-1)]})}>＋</button>
+        <button type="button" disabled={rule.chain.length===1}
+          onClick={()=>change({chain:rule.chain.slice(0,-1)})}>−</button>
+      </div>
+      <div className="relay-sequence">
+        {rule.chain.map((event,i)=><select key={i} value={event} aria-label={tr('动作连锁')+' '+(i+1)}
+          onChange={e=>change({chain:rule.chain.map((key,j)=>i===j?e.target.value:key)})}>
+          {Object.entries(fields).map(([key,name])=><option key={key} value={key}>{tr(name)}</option>)}
+        </select>)}
+      </div>
+      <label className="weave-row">{tr('限时')}
+        <input type="range" min="1" max="8" value={rule.span} onChange={e=>change({span:Number(e.target.value)})}/>
+        <b>{rule.span}s</b>
+      </label>
+      <div className="relay-fields">
+        {Object.entries(resonanceFields).map(([key,choices])=><label key={key}>
+          {tr(fieldNames[key])} {key==='color' && <span style={{color:resonanceColors[rule.color]}}>◆</span>}
+          <select value={rule[key]} onChange={e=>change({[key]:e.target.value})}>
+            {Object.entries(key==='color'?colors:choices).map(([k,v])=><option key={k} value={k}>{tr(v)}</option>)}
+          </select>
+        </label>)}
+        <FeedbackPreview rule={rule} muted={muted} reducedMotion={reducedMotion}/>
+      </div>
+      <small>{tr('连续完成指定动作。触发后冷却 1.5 秒。')}</small>
+  </>;
+}
+
+export function RuleSummary({genre,rule}) {
+  const tr=useI18n();
+  return <div className="gp-rule-summary">
+    <strong style={{color:resonanceColors[rule.color]}}>
+      {rule.chain.map(key=>tr(resonanceEvents[genre][key])).join(' → ')} · {rule.span}s
+    </strong>
+    <span>{tr('首次奖励')} · {tr(resonanceFields.gift[rule.gift])}　{tr('重访奖励')} · {tr(resonanceFields.gift[rule.returnGift])}</span>
+    <small>{tr(colors[rule.color])} · {tr(resonanceFields.motion[rule.motion])} · {tr(resonanceFields.cue[rule.cue])}</small>
+  </div>;
+}
