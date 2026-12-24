@@ -47,6 +47,20 @@ To use your own inputs, choose **Record** and then **Evolve this run**. GenPlay 
 
 Replay comparisons support shooters, collection adventures, platformers, racing, brick breakers and Snake. Each run lasts up to ten seconds.
 
+## Resonance branches
+
+Try `Plan first create an adventure game, dash then crystal then dash then crystal within 1 second for a shield, on return bonus, ice star`. Edit the chain, time window and rewards before creating the game. Select **Test 3 routes** to scrub through the action or jump to the first trigger. Switch to **Simulated return** to check the reward on a lit stage. Each route runs for up to 15 seconds using only this step’s settings. No player history or draft is written.
+
+GenPlay retests longer windows with the same seed. If all three routes miss, it can also try shorter chains that keep the finishing move. Only changes that trigger on more routes appear as suggestions. After creation, choose **Preview suggested branch** in the playtest report or type `Plan first: tested change`. Running the plan creates and checks a separate draft while preserving the original.
+
+Play a shooter, platformer or collection adventure to the end. Open **Resonance branch** below the playfield. In adaptive mode, GenPlay picks an action chain for the next run from combos you actually performed. It favors familiar moves after a loss and longer chains after repeated success.
+
+With a collection adventure selected, try `Create a resonance branch, dash then crystal within 4 seconds, shield, on return bonus, ice star`. The Agent saves a separate draft. Dash and collect a crystal within four seconds to earn a shield. Finish the run to light that room. Come back and repeat the chain to score a bonus.
+
+Adjust the order of one to four actions, set the time window and preview the colors, motion and sound. **Test 3 routes** runs three automated play styles. A miss means that route did not trigger the chain. **Test branch** lets you play without changing your world.
+
+Each game keeps its lit stages and combo summaries from the last three completed runs in this browser. **Clear memory** resets them. A new draft carries the rule and starts with its own memory.
+
 ## Weave a world
 
 Type `create a branching Weave world` in studio chat. Click stars to sail between them. Touch the white beacon before finishing to discover a different route.
@@ -58,9 +72,16 @@ Type `create a branching Weave world` in studio chat. Click stars to sail betwee
 | Finish a chapter and choose **Try chapter** | Preview a new route shaped by your dashes, hits and results. **Add to map** keeps it editable. |
 | Choose **Remember run** | Keep up to six summaries per game in this browser. **Forget run** removes a summary. |
 
+**Give the next run a memory.** Try `Plan first: Create a Weave world, melody C4 E4 G4 C5, dash to score and remember ember, with ember dash followed by lighting a star to clear hazards and switch to sky dusk`. Run the plan and choose **Simulate two runs from the start**. The second run unlocks a combo. Light a star within two beats of a dash to change the sky and clear hazards. Marks earned in actual play stay in this browser, per game.
+
+After a run, the agent uses your play summary to generate nine routes. It simulates two visits to each and keeps three alternatives. Choose **Watch both runs** to compare them before adding one to the map.
+
 You can also turn a recorded run into music. Record at least one second, evolve the run and choose **Preview voyage**. Each recording becomes a chapter. Save the voyage as a separate Weave draft to edit its notes, rules and branches.
 
 ## Working with GenPlay Agent
+
+- **Play before saving.** Try `Plan first: Create an adventure game, dash then crystal for a shield`. Choose **Play full plan** to take the controls. When you adjust a saved game, switch between the original and the proposed settings. Return to the plan to revise it or run it to save.
+- **Change direction mid-run.** During live online creation, send an update such as `Keep the level, give the player 6 HP`. The current action finishes. GenPlay skips the remaining outdated steps and replans with the latest game state and playtest results.
 
 - **Plan before building.** Choose **Plan first** and enter `Create a branching Weave world`. Change a rule to clear dark stars every third dash, then run the plan. The playtest shows how often the rule fired and the first frame it triggered. Resume unfinished plans from chat history.
 - **Check an edit.** Gameplay changes trigger a local engine simulation. Compare the score, first scoring frame and time survived under matching inputs. These runs measure behavior. You decide how the controls feel.
