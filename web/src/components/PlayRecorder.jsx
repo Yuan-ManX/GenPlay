@@ -26,7 +26,7 @@ export default function PlayRecorder({ game, seed, sessionId, onSession, onResul
     const taps = new Set();
     let lane, tape, mode, raf, last, carry;
     const draw = () => {
-      lane.draw(ctx);
+      lane.draw(ctx,tr);
       setView({ ...lane.report(), mode });
     };
     function pause(next = 'paused') {
@@ -127,7 +127,7 @@ export default function PlayRecorder({ game, seed, sessionId, onSession, onResul
 
   const running = view?.mode === 'live';
   return <div className="trial-stage play-recorder" ref={stage} tabIndex={0}>
-    <p>{tr("第")} {previous.length + 1} {tr("局 · 《")}{game.name}{tr("》原版 · 种子")} {seed} · {engine.hint.replace(' · 回车 重开','')}</p>
+    <p>{tr("第")} {previous.length + 1} {tr("局 · 《")}{game.name}{tr("》原版 · 种子")} {seed} · {tr(engine.hint)}</p>
     <canvas ref={canvas} width="640" height="400" aria-label={tr("实玩录制画布")} />
     {view && <>
       <div className="record-line">
@@ -149,7 +149,7 @@ export default function PlayRecorder({ game, seed, sessionId, onSession, onResul
                 controls.current.press('button', action);
                 controls.current.release('button');
               }
-            }}>{actionLabels[action]}</button>)}
+            }}>{tr(action==='shoot' && engine.actionLabel || actionLabels[action])}</button>)}
         </div>
         {running && <button className="btn-ghost" onClick={() => controls.current.pause()}>{tr("暂停")}</button>}
         <button className="btn-ghost" disabled={busy} onClick={() => controls.current.reset()}>{tr("重录")}</button>
