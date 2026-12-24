@@ -1,3 +1,4 @@
+import { projectPlan } from './planRehearsal.js';
 import { canRehearse } from '../../shared/design.js';
 import { creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +17,8 @@ const supported = new Set([...creates, 'forge_resonance','tweak_params','edit_co
   'describe_game','build_playable','compose_music','configure_physics','generate_tutorial',
   'apply_scenario','balance_game','configure_presentation','compare_feel']);
 const commands = new Map([
+  ['优化开局','opening'],['开局调优','opening'],['optimize opening','opening'],
+  ['序盤を調整','opening'],['초반 최적화','opening'],['optimizar inicio','opening'],
   ['run plan','run'],['continue plan','run'],['next step','next'],['cancel plan','cancel'],['show plan','show'],
   ['查看计划','show'],['计划进度','show'],['查看创作计划','show'],
   ['执行计划','run'],['按计划执行','run'],['继续计划','run'],['继续执行计划','run'],
@@ -207,6 +210,25 @@ export async function runCreationPlan(agent, request) {
   if ((command==='patch' && !request.planId) || (request.planId && (!command || request.planId !== plan?.revision))) {
     return finish('旧计划已失效，请核对最新进度。');
   }
+  if (command==='opening') {
+    if (plan && !['completed','cancelled'].includes(plan.status)) return finish('请先试玩或取消当前计划。');
+    plan=null;
+    if (!focusGameId) return finish('请先选中作品。');
+    const result=await turn.call('study_opening',{gameId:focusGameId,seed:turn.previousTrial?.seed ?? 42});
+    if (signal?.aborted) return finish('已停止。');
+    const {opening}=result;
+    if (!opening?.choice) return finish(result.error || result.summary);
+    const game=await agent.gameService.getById(focusGameId);
+    if (!game || (game.updatedAt ?? null)!==result.sourceVersion) return finish('计划或作品已更新，请核对后再试玩。');
+    const {steps,error}=compileDesign(agent,{tweak_params:{[opening.param]:opening.choice.value},
+      play_test:{seed:opening.base.seed,duration:10}},game);
+    if (error) return finish(error);
+    plan={id:randomUUID(),status:'ready',steps,opening};
+    bind(plan,game);
+    agent.planMemory.clear(sessionId);
+    checkpoint();
+    return finish(result.summary);
+  }
   if (!command) {
     if (!parts.length || parts.length > 12 || parts.some(p=>p.length>500)) {
       return explicit ? finish('请列出 1 至 12 步，每步最多 500 字。') : null;
@@ -248,6 +270,21 @@ export async function runCreationPlan(agent, request) {
     }
     if (plan.steps.some(s=>s.status==='running')) return finish('上次运行中断，无法确认该步是否已写入。请核对作品，取消计划后重新安排剩余步骤。');
     if (command === 'patch') {
+      if (patch?.opening) {
+        if (plan.gameId && focusGameId && plan.gameId!==focusGameId) return finish('请切回计划作品。');
+        // Recompute on the exact unmodified draft. Never trust measurements or
+        // numeric parameters from an old preview.
+        const {opening}=await projectPlan(agent,sessionId,request.planId,signal);
+        if (signal?.aborted || !opening?.choice || opening.param!==patch.opening.param ||
+            opening.choice.value!==patch.opening.value) return finish('计划或作品已更新，请核对后再试玩。');
+        const action={name:'tweak_params',params:{[opening.param]:opening.choice.value}};
+        const {problem}=designAction(agent,action,plan.steps.length-1);
+        if (problem) return finish(problem);
+        plan.steps.splice(-1,0,{text:toolLabel(action.name),status:'pending',action});
+        plan.opening=opening;
+        checkpoint();
+        return finish('已将开局建议加入计划，尚未执行。');
+      }
       const i = patch?.index;
       const step = Number.isInteger(i) && plan.steps[i];
       if (!step?.action || step.status==='done') return finish('只能调整待执行的设计参数。');
@@ -261,6 +298,7 @@ export async function runCreationPlan(agent, request) {
         const {error} = compileDesign(agent,proposal,game);
         if (error) return finish('新参数与计划不兼容，请检查玩法类型和调参数值。');
       }
+      delete plan.opening;
       plan.steps[i] = {text:toolLabel(action.name),status:'pending',action};
       if (plan.status!=='stale') plan.status='ready';
       checkpoint();
@@ -270,6 +308,7 @@ export async function runCreationPlan(agent, request) {
       const i = Number(edit[1])-1;
       if (!plan.steps[i] || ['done','running'].includes(plan.steps[i].status)) return finish('只能调整未执行或失败的步骤。');
       if (edit[2].length>500 || splitSteps(edit[2]).length!==1) return finish('请用一句话描述一个步骤。');
+      delete plan.opening;
       plan.steps[i] = makeStep(agent,edit[2],i);
       if (i===0 && creates.has(agent.planner.detectIntent(edit[2],[]).name)) {
         delete plan.gameId; delete plan.gameName; delete plan.version;
@@ -291,12 +330,14 @@ export async function runCreationPlan(agent, request) {
     const game = target && await agent.gameService?.getById(target);
     if (!game) return finish('请选中要执行计划的作品。');
     if (command === 'refresh') {
+      delete plan.opening;
       bind(plan,game);
       plan.status = 'ready';
       checkpoint();
       return finish('已核对《' + game.name + '》的最新版本。剩余步骤尚未执行。');
     }
     if (plan.gameId && (game.updatedAt ?? null) !== plan.version) {
+      delete plan.opening;
       plan.status = 'stale';
       checkpoint();
       return finish('作品在计划外发生了修改。核对后可选择「更新计划版本」，再继续剩余步骤。');
