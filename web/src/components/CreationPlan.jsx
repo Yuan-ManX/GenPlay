@@ -1,3 +1,5 @@
+import { canRehearse } from '../../../shared/design.js';
+import PlanRehearsal from './PlanRehearsal.jsx';
 import { useI18n } from '../i18n/Language.jsx';
 import DesignFields from './DesignFields.jsx';
 import { useState } from 'react';
@@ -6,8 +8,9 @@ import '../styles/creation-plan.css';
 const states = {ready:'待执行',running:'执行中',paused:'已暂停',completed:'已完成',cancelled:'已取消',stale:'版本已变化'};
 const marks = {done:'已完成',running:'执行中',pending:'待执行',failed:'未完成',blocked:'请调整'};
 
-export default function CreationPlan({ plan, live=false, current=true, send, selectedGameId, onSelectGame }) {
+export default function CreationPlan({ plan, sessionId, live=false, current=true, send, selectedGameId, onSelectGame }) {
   const tr = useI18n();
+  const [rehearsing,setRehearsing]=useState(false);
   const [editing,setEditing] = useState(null);
   const [text,setText] = useState('');
   const done = plan.steps.filter(s=>s.status==='done').length;
@@ -29,7 +32,9 @@ export default function CreationPlan({ plan, live=false, current=true, send, sel
         <span className="gp-plan-number">{step.status==='done' ? '✓' : i+1}</span>
         <div>
           <strong>{step.action ? tr(step.text) : step.text}</strong>
-          {step.action && <DesignFields key={editing===i?'edit':'view'} action={step.action}
+          {step.action && <DesignFields key={plan.revision} action={step.action} startEdit={()=>setEditing(i)}
+            gameId={plan.gameId} sourceVersion={step.sourceVersion} seed={plan.steps.find(s=>s.action?.name==='play_test')?.action.params.seed ?? 42}
+            canTry={controls && (editing===null || editing===i) && !interrupted && step.status==='pending' && plan.status!=='stale'}
             editing={controls && editing===i} cancel={()=>setEditing(null)} save={params=>{
               const message = tr('更新第 {step} 步参数',{step:i+1});
               send(message,plan.revision,message,{index:i,params});
@@ -55,6 +60,9 @@ export default function CreationPlan({ plan, live=false, current=true, send, sel
         : interrupted ? <button onClick={()=>command('查看计划')}>{tr("刷新进度")}</button>
         : plan.status==='stale' ? <button onClick={()=>command('更新计划版本')}>{tr("更新计划版本")}</button>
         : <>
+          {sessionId && canRehearse(plan) && <button className="gp-try-plan" onClick={()=>setRehearsing(true)}>▷ {tr('试玩完整计划')}</button>}
+          {rehearsing && <PlanRehearsal key={plan.revision} sessionId={sessionId} planId={plan.revision}
+            close={()=>setRehearsing(false)} execute={()=>command('执行计划')}/>}
           <button className="gp-plan-go" onClick={()=>command(done ? '继续计划' : '执行计划')}>{done ? tr("继续计划") : tr("开始执行")}</button>
           {done+1<plan.steps.length && <button onClick={()=>command('执行下一步')}>{tr("只做下一步")}</button>}
         </>}

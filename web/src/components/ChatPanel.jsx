@@ -240,6 +240,10 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
   const [suggestions, setSuggestions] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [pendingChange,setPendingChange]=useState('');
+  const [direction,setDirection]=useState(null);
+  const [notice,setNotice]=useState('');
+  const [sending,setSending]=useState(false);
   const [streamTrace, setStreamTrace] = useState([]); // streaming tool log lines
   const [plan, setPlan] = useState(null); // compound plan card (tool list)
   const [livePlan,setLivePlan] = useState(null);
@@ -287,11 +291,33 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
     return text;
   };
 
+  async function adjust() {
+    const run=activeRequest.current;
+    const message=input.trim();
+    if (!direction || !run || !message || message.length>1500 || run.sending) return;
+    setSending(true);
+    run.sending=true;
+    try {
+      // The stream confirms receipt and consumption. Do not echo the POST
+      // response into the transcript or replay an ambiguous submission.
+      await api.steer(direction.sessionId,direction.turnId,message);
+    } catch {
+      if (activeRequest.current===run) setNotice('未确认收到调整，请检查当前进度。');
+    } finally {
+      if (activeRequest.current===run) setSending(false);
+      run.sending=false;
+    }
+  }
+
   const send = async (rawText, planId, display = rawText, planEdit) => {
     const text = buildMessageFor(rawText);
     if (!text.trim() || activeRequest.current) return;
     const controller = new AbortController();
     activeRequest.current = controller;
+    controller.unread=[];
+    let streamSession=sessionId;
+    setNotice('');
+    setDirection(null);
     setMessages((m) => [...m, { role: 'user', content: display }]);
     setInput('');
     setSuggestions([]);
@@ -311,8 +337,27 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
         signal: controller.signal, selectedGameId, planId, planEdit,
         onEvent: (evt) => {
           const { type, data } = evt;
-          if (type === 'hello' && data?.sessionId && !sessionId) {
-            onSessionChange(data.sessionId);
+          if (type === 'hello' && data?.sessionId) {
+            streamSession=data.sessionId;
+            if (!sessionId) onSessionChange(data.sessionId);
+          } else if (type==='direction_open') {
+            setDirection({sessionId:streamSession,turnId:data.turnId});
+            setNotice('可随时补充要求，当前操作会先完成。');
+          } else if (type==='direction_queued') {
+            controller.unread.push(data.message);
+            setPendingChange(data.message);
+            setInput(value=>value.trim()===data.message ? '' : value);
+            setNotice('调整已排队，等待当前操作完成。');
+          } else if (type==='direction_read') {
+            controller.unread.splice(0,data.changes.length);
+            setPendingChange(controller.unread.at(-1) || '');
+            setPlan(null);
+            setMessages(prev=>[...(prev.at(-1)?._streaming ? prev.slice(0,-1) : prev),
+              ...data.changes.map(content=>({role:'user',content,meta:{direction:true}}))]);
+            setNotice(data.skipped ? '已读取调整，跳过旧步骤。' : '已读取调整，正在继续创作。');
+            if (!data.remaining) setDirection(null);
+          } else if (type==='direction_closed') {
+            setDirection(null);
           } else if (type === 'creation_plan' && data?.plan) {
             setLivePlan(data.plan);
           } else if (type === 'plan' && data?.tools?.length) {
@@ -405,6 +450,13 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
       });
       setStreamTrace([{ idx: 0, tool: 'error', ok: false, status: 'bad', message: err.message }]);
     } finally {
+      setPendingChange('');
+      if (controller.unread.length) {
+        setInput(value=>[...controller.unread,value].filter(Boolean).join('\n'));
+        setNotice('未处理的调整已放回输入框。');
+      } else setNotice('');
+      setDirection(null);
+      setSending(false);
       activeRequest.current = null;
       setLoading(false);
       setPlan(null);
@@ -482,9 +534,12 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
             </div>
             <div className="msg-body">
               <div className="msg-bubble">{m.content}</div>
-              {m.meta?.creationPlan && <CreationPlan plan={m.meta.creationPlan} current={i===latestPlan && !livePlan}
+              {m.meta?.creationPlan && <CreationPlan sessionId={sessionId} plan={m.meta.creationPlan} current={i===latestPlan && !livePlan}
                 send={loading ? null : send} selectedGameId={selectedGameId} onSelectGame={onSelectGame} />}
-              {m.meta?.checks?.map(check => <PlayEvidence key={check.id} check={check} />)}
+              {m.meta?.checks?.map(check => <PlayEvidence key={check.id} check={check}
+                onPlanChange={!loading && i===messages.length-1 && check.id===selectedGameId &&
+                  (latestPlan<0 || ['completed','cancelled'].includes(messages[latestPlan].meta.creationPlan.status))
+                  ? ()=>send('先规划试跑建议',undefined,tr('预览建议分支')) : undefined}/>)}
               {m.meta?.remix && <RemixBadge remix={m.meta.remix} />}
               {m.meta?.blueprint && <CrewBlueprintCard blueprint={m.meta.blueprint} specialists={m.meta.specialists} onApply={() => send('落地这个创作团蓝图')} />}
               {m.meta?.toolTrace?.length > 0 && (
@@ -555,17 +610,23 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
         </div>
       )}
 
+      {notice && <div className="gp-direction-status" role="status">
+        {pendingChange && <strong>{pendingChange}</strong>}
+        <span aria-hidden="true">↳</span> {tr(direction && input.trim().length>1500 ? '单次补充最多 1500 字。' : notice)}
+      </div>}
       <div className="chat-input-row">
         <textarea
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(input); } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (loading) adjust(); else send(input); } }}
           aria-label={tr("游戏创作指令")}
-          placeholder={tr("先规划创建射击游戏，然后自动试玩 5 秒")}
+          placeholder={tr(direction?'补充玩法或调整创作方向…':'先规划创建射击游戏，然后自动试玩 5 秒')}
           rows={2}
         />
-        <button aria-label={loading?tr("停止"):tr("发送")} className="btn-primary" onClick={() => loading ? activeRequest.current?.abort() : send(input)}>
-          {loading ? tr("停止") : <Icon name="up" size={21}/>}
+        {direction && <button type="button" className="gp-direction-send" disabled={!input.trim() || input.trim().length>1500 || sending}
+          aria-label={tr('补充要求')} title={tr('补充要求')} onClick={adjust}><Icon name="up" size={20}/></button>}
+        <button aria-label={loading?tr("停止"):tr("发送")} className={direction?"gp-stop-turn":"btn-primary"} onClick={() => loading ? activeRequest.current?.abort() : send(input)}>
+          {loading ? (direction ? <span aria-hidden="true">■</span> : tr("停止")) : <Icon name="up" size={21}/>}
         </button>
       </div>
     </div>
