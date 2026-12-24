@@ -6,6 +6,7 @@ export function actionsFor(genre) {
     case 'platformer': return ['left', 'right', 'jump'];
     case 'breakout': return ['left', 'right', 'launch'];
     case 'racing': return ['left', 'right'];
+    case 'adventure':
     case 'shooter': return ['left', 'up', 'down', 'right', 'shoot'];
     default: return ['left', 'up', 'down', 'right'];
   }
