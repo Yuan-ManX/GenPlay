@@ -4,6 +4,7 @@
  * 新增：/editor/action 通道，让前端也可以直接通过 Agent 工具签名对编辑器
  * 执行原子操作（与 Agent 对话内部工具共享同一条执行链路）。
  */
+import { rehearsePlan } from '../../agent/core/planRehearsal.js';
 import { createAgent } from '../../agent/index.js';
 import { MemoryStore } from '../../agent/core/memory.js';
 import path from 'node:path';
@@ -25,6 +26,14 @@ export class AgentService {
         model: config.llm.model || undefined,
       },
     });
+  }
+
+  rehearse(request,signal) {
+    return rehearsePlan(this.agent,request,signal);
+  }
+
+  steer(request) {
+    return this.agent.directions.submit(request);
   }
 
   async chat({ sessionId, message, selectedGameId, planId, planEdit }) {
