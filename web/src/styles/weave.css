@@ -74,3 +74,18 @@
   .weave-layers { grid-template-columns: 1fr 1fr; }
   .weave-layers label:first-child { grid-column: 1 / -1; }
 }
+.sailing-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+.sailing-options button { padding:8px 4px; overflow-wrap:anywhere; }
+.sailing-options button[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent-light); }
+
+.relay-panel .relay-sequence, .relay-tests { display:flex; gap:6px; flex-wrap:wrap }
+.relay-panel .relay-sequence select { flex:1 1 70px; margin:0 }
+.relay-panel .relay-option { display:flex; justify-content:space-between; text-align:left; gap:10px; align-items:center }
+.relay-panel .relay-option[aria-pressed=true], .relay-panel [data-lit=true] { color:var(--accent); border-color:var(--accent) }
+.relay-stage, .relay-tests small { border:1px solid var(--border); border-radius:8px; padding:6px }
+.relay-tests small { flex:1 1 88px; text-align:center }
+.relay-panel small { line-height:1.5; font-size:.76rem }
+.relay-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; align-items:end }
+.relay-fields .relay-cue { display:flex; align-items:center; justify-content:space-evenly; gap:3px; padding:0 4px; background:var(--bg-soft); font-size:.74rem; min-height:56px }
+.relay-cue canvas { width:52px; max-width:48%; height:auto }
+@container (max-width:480px) { .relay-fields { grid-template-columns:repeat(2,minmax(0,1fr)) } }

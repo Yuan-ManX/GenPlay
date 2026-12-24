@@ -1,0 +1,21 @@
+.gp-rule-summary, .gp-design-trial, .gp-routes, .gp-route-option, .gp-rule-editor {
+  width:100%; min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:7px;
+}
+.gp-rule-summary, .gp-routes, .gp-rule-editor {
+  padding:9px; background:var(--bg-soft); border:1px solid var(--border); border-radius:10px; font-size:12px;
+}
+.gp-rule-summary { gap:3px; }
+.gp-rule-editor { container-type:inline-size; }
+.gp-rule-editor .relay-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+.gp-rule-editor .weave-row strong { margin-right:auto; }
+.gp-rule-editor .weave-row input { padding:0; }
+.gp-route-option { border-left:2px solid var(--accent); padding:3px 0 3px 8px; }
+.gp-routes canvas { width:100%; height:auto; border-radius:7px; }
+.gp-routes-pick, .gp-route-scrub { display:flex; gap:4px; align-items:center; font-variant-numeric:tabular-nums; }
+.gp-routes-pick button { flex:1; padding:6px 2px; font-size:12px; }
+.gp-routes-pick [aria-pressed=true], .gp-routes .gp-trigger, .gp-design-trial>button {
+  background:var(--accent-soft); color:var(--accent-light); border-color:var(--accent);
+}
+.gp-route-scrub input[type=range] { flex:1; min-width:0; margin:0; padding:0; accent-color:var(--accent); }
+.gp-route-scrub button { min-width:32px; }
+.gp-routes button:disabled { opacity:.5; cursor:default; }

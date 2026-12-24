@@ -441,3 +441,14 @@
 }
 
 .gp-app .touch-pad[data-arcade] .touch-btn-action{margin-inline-start:auto;min-width:64px;background:var(--brand);color:var(--on-brand);font-weight:700}
+
+.gp-app .gp-direction-status { margin:8px 20px 0; font-size:12px; color:var(--text-dim); line-height:1.45 }
+.gp-direction-status span { color:var(--accent-light); font-weight:700 }
+.gp-app .gp-direction-status + .chat-input-row { margin-top:6px; gap:7px }
+.gp-app .chat-input-row :is(.gp-direction-send,.gp-stop-turn) {
+  display:grid; place-items:center; cursor:pointer; border-radius:12px; border:1px solid var(--border-strong);
+}
+.gp-app .gp-direction-send { color:var(--on-brand); background:var(--brand) }
+.gp-app .gp-direction-send:disabled { opacity:.52; cursor:default }
+.gp-app .gp-stop-turn { color:var(--text); background:var(--bg-soft) }
+.gp-app .gp-direction-status strong { display:block; margin-bottom:3px; font-weight:500; color:var(--text); white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
