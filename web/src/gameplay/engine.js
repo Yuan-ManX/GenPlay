@@ -247,3 +247,39 @@ export function shakeOffset(shake, dt) {
   shake.mag *= Math.max(0, 1 - dt * 6);
   return { x: fxRand(-m, m), y: fxRand(-m, m) };
 }
+
+// Both studio and standalone games simulate the same logical playfield.
+export function setupPlayfield(canvas, engine, size = { width:640, height:400 }) {
+  const scale = engine.resolution || 1;
+  canvas.width = size.width * scale;
+  canvas.height = size.height * scale;
+  canvas.getContext('2d').setTransform(scale,0,0,scale,0,0);
+  if (engine.drag) canvas.style.touchAction = 'none';
+  else canvas.style.removeProperty('touch-action');
+  return size;
+}
+
+export function bindGamePointer(canvas, engine, send) {
+  const signal = new AbortController();
+  const listen = (name, fn) => canvas.addEventListener(name,fn,{signal:signal.signal});
+  const point = (e,right=false,dragging=false) => {
+    const r = canvas.getBoundingClientRect();
+    const scale = engine.resolution || 1;
+    send((e.clientX-r.left)*canvas.width/scale/r.width,(e.clientY-r.top)*canvas.height/scale/r.height,right,dragging);
+  };
+  if (engine.drag) {
+    listen('pointerdown', e => {
+      if (e.button !== 0) return;
+      canvas.setPointerCapture(e.pointerId);
+      point(e);
+    });
+    listen('pointermove', e => {
+      if (canvas.hasPointerCapture(e.pointerId)) point(e,false,true);
+    });
+  } else listen('click', e => point(e));
+  listen('contextmenu', e => {
+    e.preventDefault();
+    point(e,true);
+  });
+  return () => signal.abort();
+}

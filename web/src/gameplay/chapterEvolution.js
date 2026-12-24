@@ -52,7 +52,8 @@ export function evolveChapter(chapters, run, pinned = []) {
     if (child < 0) break;
     parent = child;
   }
-  const sample = [...pinned.filter(r=>r.path === run.path && r.round < run.round),run].slice(-3);
+  const sample = [...pinned.filter(r=>r.path === run.path && r.round < run.round)
+    .sort((a,b)=>a.round-b.round),run].slice(-3);
   const losses = sample.filter(r=>!r.won).length;
   const shelter = !run.won || losses > sample.length / 2;
   const rush = !shelter && sample.reduce((n,r)=>n+r.dashes,0) >= sample.length * 2;
@@ -79,6 +80,6 @@ export function evolveChapter(chapters, run, pinned = []) {
   });
   const kind = shelter ? '静水湾' : rush ? '逐风峡' : '镜海';
   const line = shelter ? '点亮星星，护盾就会升起。' : rush ? '每两次冲刺，就能扫清风浪。' : '跟着倒影走，让星点向你靠拢。';
-  return {chapter:{parent,gate,spec,title:kind,line}, sample:sample.length,
+  return {chapter:{parent,gate,spec,title:kind,line}, sample:sample.length,history:sample,
     full:chapters.length > weaveMaxBranches};
 }
