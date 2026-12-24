@@ -40,7 +40,7 @@ export async function runAction(name, args, tool, signal) {
 }
 
 export async function runSession({provider, messages, tools, schemas, signal, emit, admit,
-  canRun, onResult, finishTurn}) {
+  canRun, onResult, finishTurn, directions, onDirection, transformContext}) {
   const model = {provider:'genplay',api:'openai-completions',id:provider.model};
   const prompts = messages.map(({role,content}) => role === 'assistant'
     ? assistant(model,content,[]) : {role,content,timestamp:Date.now()});
@@ -58,9 +58,13 @@ export async function runSession({provider, messages, tools, schemas, signal, em
         value += delta;
         stream.push({type:'text_delta',contentIndex:0,delta,partial:{...partial,content:[text(value)]}});
       });
-      const message = assistant(model,fullText,admit(calls));
+      // Do not admit a now obsolete response. The loop polls steering
+      // after this turn, even when the model only returned prose.
+      const superseded=directions?.pending();
+      if (superseded) directions.skip(calls.length);
+      const message = superseded ? assistant(model,'',[]) : assistant(model,fullText,admit(calls));
       if (value) stream.push({type:'text_end',contentIndex:0,content:fullText,partial:message});
-      if (!calls.length) reply = fullText.trim();
+      if (!calls.length && !superseded) reply = fullText.trim();
       stream.push({type:'done',reason:message.stopReason,message});
     };
     read().catch(() => {
@@ -72,13 +76,25 @@ export async function runSession({provider, messages, tools, schemas, signal, em
   }
   await runAgentLoop(prompts, {messages:[],tools}, {
     model, toolExecution:'sequential', convertToLlm:messages => messages,
-    beforeToolCall:() => canRun() ? undefined : {block:true,reason:'本轮已停止'},
+    transformContext,
+    getSteeringMessages() {
+      const changes=directions?.drain() || [];
+      if (changes.length) {
+        reply=undefined;
+        onDirection(changes);
+      }
+      return changes.map(content=>({role:'user',content,timestamp:Date.now()}));
+    },
+    beforeToolCall() {
+      if (!canRun()) return {block:true,reason:'本轮已停止'};
+      if (directions?.pending()) return {block:true,reason:'Skipped before execution. The creator changed direction.'};
+    },
     async finishTurn({toolResults}) {
       if (toolResults.length) await finishTurn(toolResults);
       if (!canRun()) return {action:'end'};
     },
   }, async event => {
-    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
+    if (!directions?.pending() && event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
       emit?.({type:'reply_token',chunk:event.assistantMessageEvent.delta});
     }
     if (event.type === 'tool_execution_end') await onResult(event.toolCallId,event.toolName,event.result);
