@@ -2,11 +2,14 @@ import { useI18n } from '../i18n/Language.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { getEngine, getLabel } from '../gameplay/registry.js';
 import {
-  FX_PRESETS, createFx, updateFx, renderFx,
+  setupPlayfield, bindGamePointer, FX_PRESETS, createFx, updateFx, renderFx,
   applyEnvironment, createShake, shakeTrigger, shakeOffset,
 } from '../gameplay/engine.js';
 import { createAudioRuntime, pickTrackForGenre } from '../gameplay/audio.js';
 import { readProfile, writeProfile, mergeStats, evaluateAchievements } from '../gameplay/progress.js';
+import WorldRehearsal from './WorldRehearsal.jsx';
+import ResonancePanel from './ResonancePanel.jsx';
+import {forgetResonance} from '../gameplay/resonance.js';
 import WeavePanel from './WeavePanel.jsx';
 import { summarizeSailing } from '../gameplay/chapterEvolution.js';
 import { createJourney } from '../gameplay/journey.js';
@@ -26,13 +29,14 @@ export default function GamePreview({ game, suspended = false, studio, onChapter
   if (!studio) return <PreviewSession game={game} suspended={suspended} onChapter={onChapter} />;
   return <>
     <PreviewSession game={game} suspended={suspended || !!draft} studio={studio}
-      onTry={(config, startChapter) => {
+      onTry={(config, startChapter, dashInterval, genre='weave') => {
         // No game ID, so this session cannot load or commit world progress.
-        setDraft({ name:'航路试演', genre:'weave', config, startChapter });
+        setDraft({ name:tr(genre==='weave'?'航路试演':'试玩分支'), genre, config, startChapter, dashInterval, audio:game.audio, environment:game.environment, vfx:game.vfx });
         dialog.current.showModal();
       }} />
-    <dialog className="weave-dialog" aria-label={tr("航路试演")} ref={dialog} onClose={() => setDraft(null)}>
-      {draft && <PreviewSession game={draft} suspended={suspended} />}
+    <dialog className="weave-dialog" aria-label={draft?.name || tr("航路试演")} ref={dialog} onClose={() => setDraft(null)}>
+      {draft?.dashInterval ? <WorldRehearsal draft={draft} suspended={suspended}/> :
+        draft && <PreviewSession game={draft} suspended={suspended} />}
       <footer>{tr("试演不计入存档")}<button className="btn-primary" onClick={() => dialog.current.close()}>{tr("返回编排")}</button></footer>
     </dialog>
   </>;
@@ -52,13 +56,14 @@ function TouchPad({genre, engine, enabled, controller}) {
   if (enabled === false) return null;
   const keys = new Set(Object.values(engine.keys));
   // Some engines inherit unused directions and fire from the default key map.
-  if (['simulation','adventure','racing'].includes(genre)) keys.delete('shoot');
+  if (['simulation','racing'].includes(genre)) keys.delete('shoot');
   if (['racing','platformer'].includes(genre)) { keys.delete('up'); keys.delete('down'); }
   const pad = directions.filter(key => keys.has(key));
   const actions = [...keys].filter(key => !directions.includes(key) && !['confirm','clear'].includes(key));
   function button(action) {
     const number = action.match(/(\d+)$/);
-    const label = genre === 'weave' && action === 'shoot' ? '冲刺' :
+    const label = action === 'shoot' && engine.actionLabel ? engine.actionLabel :
+      genre === 'weave' && action === 'shoot' ? '冲刺' :
       touchLabels[action] || (number ? Number(number[1])+1 : action);
     const release = () => controller.current?.release(action);
     return <button key={action} type="button" className={'touch-btn'+(pad.includes(action)?'':' touch-btn-action')}
@@ -67,14 +72,17 @@ function TouchPad({genre, engine, enabled, controller}) {
       onKeyDown={e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();controller.current?.press(action);}}}
       onKeyUp={release} onBlur={release}>{tr(label)}</button>;
   }
-  return <div className={enabled?'touch-pad':'touch-pad touch-auto'} role="group" aria-label={tr("触屏操作")}>
+  return <div data-arcade={engine.resolution ? true : undefined} className={enabled?'touch-pad':'touch-pad touch-auto'} role="group" aria-label={tr("触屏操作")}>
     {pad.map(button)}{actions.map(button)}
   </div>;
 }
 
 function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
   const tr = useI18n();
+  const language = useRef(tr);
+  language.current = tr;
   const composing = Boolean(studio);
+  const [relay,setRelay] = useState(null);
   const [sailing,setSailing] = useState(null);
   const [journey, setJourney] = useState({ count: 0 });
   const suspendedRef = useRef(suspended);
@@ -115,8 +123,8 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas.getContext('2d');
-    const W = canvas.width = 640;
-    const H = canvas.height = 400;
+    const field = setupPlayfield(canvas,engine);
+    const {width:W,height:H} = field;
     const keysDown = new Set();
     const padActions = new Set();
     const touchHeld = new Set();
@@ -164,14 +172,17 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
 
     let journeyRecorder, previous, assisted;
     setSailing(null);
-    const reset = () => {
+    const reset = (fresh=false) => {
+      if (fresh===true) previous=undefined;
+      pausedRef.current = false;
       assisted = false;
       if (composing) {
         journeyRecorder = createJourney();
         setJourney({ count: 0 });
       }
-      const s = engine.init(canvas, game?.config || {}, game?.id, previous, game?.startChapter);
+      const s = engine.init(field, game?.config || {}, game?.id, previous, game?.startChapter);
       previous = stateRef.current = s;
+      if (composing) setRelay(s.relay ? {...s.relay} : null);
       setChapter(genre === 'weave' && s.chapters?.length > 1 ? { title:s.title, index:s.chapter } : null);
       keysDown.clear(); touchHeld.clear(); touchTaps.clear();
       overRef.current = false;
@@ -233,6 +244,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       // Respect the agent-controlled pause and speed multiplier.
       const dt = Math.min(.1, (now - last) / 1000);
       last = now;
+      if (pausedRef.current) clearInput();
       if (!pausedRef.current) {
         acc += dt * speedRef.current;
         // Run update at a fixed-step scaled by speed for deterministic feel.
@@ -243,15 +255,16 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
           for (const action of touchTaps) input[action] = true;
           touchTaps.clear();
           // Apply invincibility: suppress damage by clearing enemy collisions.
-          if (invincibleRef.current && s.player) s.player.invincible = true;
+          if (s.player && (invincibleRef.current || s.player.invincible)) s.player.invincible = invincibleRef.current;
           // God mode: grant max score and one-hit kills.
           if (godmodeRef.current) {
             if (s.player) { s.player.hp = 999; s.player.atk = 9999; }
             if (s.enemies) s.enemies.forEach((e) => { e.hp = 1; });
           }
           if (invincibleRef.current || godmodeRef.current || speedRef.current !== 1) assisted = true;
+          if (assisted && s.relay) s.relay.assisted=true;
           engine.update(s, input);
-          engine.audio?.(s, audio);
+          engine.audio?.(s, audio, track);
           if (journeyRecorder?.step(s, input)) setJourney(journeyRecorder.snapshot());
           acc -= step;
         }
@@ -276,6 +289,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
         setOver(isOver);
         setStatus(isOver ? 'over' : (pausedRef.current ? 'paused' : 'running'));
         if (isOver) {
+          if (composing && s.relay && !assisted) setRelay({...s.relay});
           if (composing && genre === 'weave' && !assisted) {
             const run = summarizeSailing(s);
             if (run) setSailing({id:game.id,run});
@@ -313,7 +327,8 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       const off = reducedMotion ? { x: 0, y: 0 } : shakeOffset(shake, dt);
       ctx.save();
       ctx.translate(off.x, off.y);
-      engine.render(s, ctx);
+      if (genre==='weave' || engine.resolution) engine.render(s,ctx,language.current);
+      else engine.render(s,ctx);
       ctx.restore();
       if (envRef.current) applyEnvironment(envRef.current, ctx, W, H, now / 1000);
       for (const fx of fxListRef.current) {
@@ -324,6 +339,17 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
     };
     raf = requestAnimationFrame(loop);
 
+    const clearInput = () => {
+      keysDown.clear(); touchHeld.clear(); touchTaps.clear(); padActions.clear();
+    };
+    const onBlur = () => {
+      clearInput();
+      if (engine.resolution && stateRef.current?.frame && !overRef.current && !suspendedRef.current) {
+        pausedRef.current = true;
+        setStatus('paused');
+      }
+    };
+    window.addEventListener('blur', onBlur);
     const onKey = (e) => {
       if (suspendedRef.current || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.type === 'keydown' && (e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target?.tagName))) return;
@@ -332,12 +358,16 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       e.preventDefault();
       audio.unlock();
       if (e.type === 'keydown') {
-        if ((k === 'shoot' || k === 'confirm' || k === 'reset') && overRef.current) {
+        if ((k === 'shoot' || k === 'confirm' || k === 'reset' || k === 'jump') && overRef.current && !e.repeat) {
           reset();
           return;
         }
-        if (k === 'jump') audio.playSfx('onJump');
-        else if (k === 'shoot') audio.playSfx('onShoot');
+        if (!e.repeat && !engine.audio) {
+          if (k === 'jump') audio.playSfx('onJump');
+          else if (k === 'shoot') audio.playSfx('onShoot');
+        }
+        if (pausedRef.current) return;
+        if (!e.repeat && engine.resolution) touchTaps.add(k);
         keysDown.add(k);
       } else {
         keysDown.delete(k);
@@ -347,22 +377,17 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
     window.addEventListener('keyup', onKey);
 
     // Canvas pointer interactions (puzzle clicks, sandbox build/delete, etc.)
-    const onPointer = (e, isRight = false) => {
-      audio.unlock();
+    const unbindPointer = bindGamePointer(canvas,engine,(x,y,right,dragging) => {
       if (suspendedRef.current || pausedRef.current) return;
-      canvas.focus({ preventScroll: true });
-      const rect = canvas.getBoundingClientRect();
-      const x = (e.clientX - rect.left) * (W / rect.width);
-      const y = (e.clientY - rect.top) * (H / rect.height);
+      if (!dragging) {
+        audio.unlock();
+        canvas.focus({ preventScroll: true });
+      }
       if (engine.onPointer && stateRef.current) {
         if (journeyRecorder?.tap(stateRef.current, x, y)) setJourney(journeyRecorder.snapshot());
-        engine.onPointer(stateRef.current, x, y, isRight);
+        engine.onPointer(stateRef.current, x, y, right, dragging);
       }
-    };
-    const onClick = (e) => onPointer(e, false);
-    const onContext = (e) => { e.preventDefault(); onPointer(e, true); };
-    canvas.addEventListener('click', onClick);
-    canvas.addEventListener('contextmenu', onContext);
+    });
 
     // Listen for runtime control commands emitted by the control_runtime agent
     // tool (forwarded from StudioPanel via the runtime:command event).
@@ -371,7 +396,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       switch (command) {
         case 'restart': reset(); break;
         case 'speed': if (typeof speed === 'number') speedRef.current = speed; break;
-        case 'pause': pausedRef.current = true; setStatus('paused'); break;
+        case 'pause': clearInput(); pausedRef.current = true; setStatus('paused'); break;
         case 'resume': pausedRef.current = false; setStatus('running'); break;
         case 'invincible': invincibleRef.current = enabled ?? true; break;
         case 'godmode': godmodeRef.current = enabled ?? true; break;
@@ -441,8 +466,8 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       audio.dispose();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKey);
-      canvas.removeEventListener('click', onClick);
-      canvas.removeEventListener('contextmenu', onContext);
+      unbindPointer();
+      window.removeEventListener('blur', onBlur);
       events.off('runtime:command', onRuntime);
       events.off('studio:audio-command', onAudioCommand);
       events.off('studio:play-audio', onAudioCommand);
@@ -451,7 +476,13 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
     };
   }, [composing, genre, game?.id, JSON.stringify(game?.config), JSON.stringify(game?.vfx), JSON.stringify(game?.environment), JSON.stringify(game?.audio?.composed), JSON.stringify(game?.meta?.achievements)]);
 
+  const palette=game?.theme?.palette;
   const handleRestart = () => resetRef.current?.();
+  const togglePause = () => {
+    pausedRef.current = !pausedRef.current;
+    setStatus(pausedRef.current ? 'paused' : 'running');
+    canvasRef.current?.focus({preventScroll:true});
+  };
 
   const toggleMute = () => {
     const next = !muted;
@@ -460,8 +491,8 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
   };
 
   return (
-    <div className="game-preview">
-      <div className="preview-head">
+    <div className="game-preview" style={palette && {borderColor:palette.primary}}>
+      <div className="preview-head" style={palette && {background:palette.bg,color:palette.accent,borderBottomColor:palette.secondary}}>
         <span className="preview-title">{game?.name || tr("未命名游戏")}</span>
         {chapter && <span className="preview-chapter">{chapter.title}</span>}
         <span className="preview-genre">{tr(getLabel(genre))}</span>
@@ -472,7 +503,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       <canvas
         ref={canvasRef}
         tabIndex={0}
-        className={genre === 'weave' ? 'preview-canvas weave-canvas' : 'preview-canvas'}
+        className={genre === 'weave' || engine.resolution ? 'preview-canvas weave-canvas' : 'preview-canvas'}
         aria-label={tr("游戏预览画布")}
       />
       {/* Achievement unlock toasts, persistent across the session. */}
@@ -493,10 +524,18 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
         <button className="btn-ghost btn-sm" onClick={toggleMute} title={tr("切换声音")}>
           {muted ? tr("静音") : tr("声音")}
         </button>
+        {engine.resolution && !over && <button className="btn-ghost btn-sm" onClick={togglePause}>
+          {tr(status==='paused'?'继续':'暂停')}
+        </button>}
         {over && (
           <button className="btn-ghost btn-sm" onClick={handleRestart}>{chapter?.next ? '继续 · ' + chapter.next + ' →' : tr("重新开始")}</button>
         )}
       </div>
+      {studio && relay?.id===game.id && relay && <ResonancePanel key={game.id+game.updatedAt} game={game}
+        relay={relay} muted={muted} onTry={onTry} onForget={()=>{
+          if (forgetResonance(game.id,genre)) resetRef.current?.(true);
+          else setRelay({...relay,saveFailed:true});
+        }} {...studio}/>}
       {studio && <WeavePanel key={game.id + JSON.stringify([game.config?.weave, game.config?.voyage])} currentChapter={chapter?.index} sailing={sailing?.id === game.id ? sailing.run : null} game={game} onTry={onTry} journey={journey} suspended={suspended} {...studio} />}
       {/* Runtime checkpoints managed by the checkpoint_state agent tool. */}
       {Array.isArray(game?.checkpoints) && game.checkpoints.length > 0 && (
