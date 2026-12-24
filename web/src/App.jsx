@@ -32,6 +32,7 @@ export default function App() {
   const [sessionId, setSessionId] = useState(null);
   const [selectedGameId, setSelectedGameId] = useState(null);
   const [games, setGames] = useState([]);
+  const [rehearsing,setRehearsing]=useState(false);
   const [trial, setTrial] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shareCode, setShareCode] = useState(readShareRoute);
@@ -97,6 +98,7 @@ export default function App() {
   useEffect(() => {
     const offs = [];
     offs.push(events.on('studio:trial', setTrial));
+    offs.push(events.on('studio:rehearsing',setRehearsing));
     offs.push(events.on('sidebar:refresh-list', () => refreshGames()));
     offs.push(events.on('studio:select-game', ({ gameId }) => {
       if (!gameId) return;
@@ -173,7 +175,7 @@ export default function App() {
                   selectedGameId={selectedGameId} onSelectGame={setSelectedGameId}/>
               </section>
               <section className="col col-studio" hidden={view==='chat'}>
-                <StudioPanel library={games} trialOpen={!!trial||page!=='work'||view==='chat'||paletteOpen}
+                <StudioPanel library={games} trialOpen={rehearsing||!!trial||page!=='work'||view==='chat'||paletteOpen}
                   gameId={selectedGameId} onGamesChange={refreshGames}
                   onSelectGame={setSelectedGameId} sessionId={sessionId}/>
               </section>
