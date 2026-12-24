@@ -136,7 +136,9 @@ export async function buildPlayableHtml(game) {
       readFile(path.join(GAMEPLAY_DIR, 'progress.js'), 'utf8'),
     ]);
     if (/from ['"]\.\/arcade\.js['"]/.test(engineSrc)) {
-      art = toScriptScope(await readFile(path.join(GAMEPLAY_DIR, 'arcade.js'), 'utf8'), 'arcade');
+      for (const helper of ['arcade','resonance']) {
+        art += toScriptScope(await readFile(path.join(GAMEPLAY_DIR, helper+'.js'), 'utf8'), helper)+'\n';
+      }
     }
   } catch (err) {
     return { ok: false, error: '无法读取玩法资源。' };

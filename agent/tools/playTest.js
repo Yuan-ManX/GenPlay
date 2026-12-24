@@ -62,9 +62,11 @@ export async function testSnapshot(game, duration, seed, gameId = game.id) {
     return { ok: false, error: publicError(err) };
   }
   const { frames, score, issues, outcome, status } = report;
+  if (report.resonance) report.resonance.sourceVersion=game.updatedAt ?? null;
   return {
     ok: outcome !== 'invalid', gameId, ...report,
     summary: `引擎试玩 ${frames} 帧，${status}，得分 ${score}，发现 ${issues.length} 项问题` +
+      (report.resonance ? `。固定输入触发共鸣 ${report.resonance.hits} 次，独立试跑 ${report.resonance.matched}/3 组触发，模拟重访 ${report.resonance.returnMatched}/3 组触发` : '') +
       (report.ruleHits ? `。固定输入触发 ${report.ruleHits.filter(r=>r.hits).length}/${report.ruleHits.length} 条规则` : '') +
       (report.returnTrial ? `。独立双局试演中，第二局触发 ${report.returnTrial[1]?.unlocked.length ?? 0} 种记忆` : '') +
       (report.voyage ? `。航路试演 ${report.voyage.filter(v=>v.reached).length}/${report.voyage.length} 次按预期归港` : ''),

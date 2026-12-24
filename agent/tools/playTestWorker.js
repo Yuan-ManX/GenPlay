@@ -1,3 +1,4 @@
+import { probeResonance } from '../core/resonanceProbe.js';
 import { rehearseWorld } from '../core/worldDirector.js';
 import { probeVoyage } from '../core/probeVoyage.js';
 // Only this short-lived worker uses a virtual clock and seeded randomness.
@@ -94,6 +95,7 @@ if (genre === 'weave' && config.voyage?.length) {
 const testMemory = genre === 'weave' && outcome !== 'invalid' &&
   state.chapters.some(c=>c.spec.rules.some(r=>r.remember || r.requires));
 parentPort.postMessage({
+  ...(state.relay?.rule ? {resonance:{...probeResonance(genre,config,seed),chain:state.relay.rule.chain,hits:state.relay.clears,stages:state.relay.lit}} : {}),
   ...(testMemory ? {returnTrial:rehearseWorld(config)} : {}),
   ...(rules.size ? {ruleHits:[...rules.values()]} : {}),
   ...(voyage.length ? { voyage } : {}),

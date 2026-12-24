@@ -1,0 +1,39 @@
+import { resonanceEvents, resonanceFields } from '../../web/src/gameplay/resonance.js';
+import { branchRule, resonanceSchema, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
+
+const events=Object.assign({},...Object.values(resonanceEvents));
+
+export function forgeResonanceTool({gameService}) {
+  return {
+    name:'forge_resonance',
+    description:'Create an independent draft from a campaign. Match 1–4 consecutive actions within span seconds. Shooter kill/graze/pulse/supply, platformer jump/gem/stomp/flag, adventure dash/crystal/stun. charge restores pulse, jump or dash. On revisiting a lit stage, returnGift replaces gift on a successful chain.',
+    parameters:{
+      type:'object',additionalProperties:false,required:['gameId'],properties:{
+        gameId:{type:'string'},sourceVersion:{type:'string'},brief:{type:'string',maxLength:500},
+        ...resonanceSchema.properties,
+      },
+    },
+    async execute({gameId,sourceVersion,brief='',chain,span,gift,returnGift,color,motion,cue}) {
+      const source=await gameService.getById(gameId);
+      if(!source || !Object.hasOwn(resonanceEvents,source.genre)) return {ok:false,error:'请选择射击、平台跳跃或收集探险作品。'};
+      if(sourceVersion!==undefined && sourceVersion!==source.updatedAt) return {ok:false,error:'原作已更新，请刷新后再保存分支。'};
+      const patch=rulePatch(brief);
+      for(const [key,value] of Object.entries({chain,span,gift,returnGift,color,motion,cue})) if(value!==undefined) patch[key]=value;
+      if(!Object.keys(patch).length) return {ok:false,error:'请说明要调整的动作、限时或奖励。'};
+      const rule=branchRule(source,patch);
+      const error=ruleProblem(source.genre,rule);
+      if(error) return {ok:false,error};
+      const draft=structuredClone(source);
+      for(const field of ['id','createdAt','updatedAt','shareCode','lastRun','runCount','editLog']) delete draft[field];
+      const actions=rule.chain.map(e=>events[e]).join(' → ');
+      const title=source.name.slice(0,45)+' · '+resonanceFields.gift[rule.gift];
+      const game=await gameService.create({
+        ...draft,name:title,status:'draft',config:{...draft.config,resonance:rule},
+        meta:{...draft.meta,resonanceOrigin:{id:source.id,version:source.updatedAt}},
+      });
+      return {ok:true,gameId:game.id,game,
+        summary:'《'+title+'》已另存为草稿。'+rule.span+' 秒内 '+actions+' → '+resonanceFields.gift[rule.gift]+' · '+resonanceFields.motion[rule.motion]+'。重访已点亮的关卡时，连锁奖励变为'+resonanceFields.gift[rule.returnGift]+'。',
+        editorActions:[{type:'studio:select-game',payload:{gameId:game.id}},{type:'sidebar:refresh-list'}]};
+    },
+  };
+}
