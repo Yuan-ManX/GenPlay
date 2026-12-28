@@ -3,6 +3,8 @@
  * 对玩家速度、血量、伤害、难度等核心数值做精细化调整，
  * 同时向编辑器前端发射 studio 同步信号。
  */
+import { extraTuning, openingProfiles } from '../../shared/opening.js';
+
 const DIFFICULTY_PRESETS = {
   easy:   { enemy: { speed: 0.7, hp: 0.8 }, player: { speed: 1.15, hp: 1.5 } },
   normal: { enemy: { speed: 1.0, hp: 1.0 }, player: { speed: 1.0,  hp: 1.0 } },
@@ -17,6 +19,7 @@ export function tweakParamsTool({ gameService }) {
     parameters: {
       type: 'object',
       properties: {
+        ...extraTuning,
         gameId: { type: 'string', description: '目标游戏 ID' },
         speed: { type: 'number', description: '玩家移动速度（绝对值）' },
         hp: { type: 'number', description: '玩家生命值（绝对值）' },
@@ -28,7 +31,7 @@ export function tweakParamsTool({ gameService }) {
         enemyHpFactor: { type:'boolean',description:'将敌人血量作为倍率' },
       },
     },
-    async execute({ gameId, speed, hp, damage, difficulty, enemySpeed, enemyHp, enemySpeedFactor, enemyHpFactor }) {
+    async execute({ gameId, speed, hp, damage, difficulty, enemySpeed, enemyHp, enemySpeedFactor, enemyHpFactor, ...extras }) {
       if (!gameService) return { ok: false, error: '游戏数据服务未就绪' };
       if (!gameId) return { ok: false, error: '缺少 gameId' };
       const game = await gameService.getById(gameId);
@@ -79,6 +82,17 @@ export function tweakParamsTool({ gameService }) {
       if (typeof enemyHp === 'number' && cfg.enemy) {
         cfg.enemy.hp = round(enemyHpFactor ? cfg.enemy.hp * enemyHp : enemyHp);
         changes.push(`敌人血量 → ${cfg.enemy.hp}`);
+      }
+
+      for (const key of Object.keys(extraTuning)) {
+        if (extras[key]===undefined) continue;
+        const profile=openingProfiles[game.genre];
+        if (profile?.param!==key || !Number.isFinite(cfg[profile.group]?.[profile.key])) {
+          return {ok:false,error:'当前玩法不支持该参数。'};
+        }
+        const value=round2(extras[key]);
+        cfg[profile.group][profile.key]=value;
+        changes.push(profile.label+' → '+value);
       }
 
       if (changes.length === 0) {
