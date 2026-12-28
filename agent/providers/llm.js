@@ -549,11 +549,13 @@ export class LLMProvider {
   async planTurn(messages, tools, signal, onToken) {
     const payload = {
       model:this.model, stream:true, messages,
-      tools:tools.map(({name,description,parameters}) => ({
-        type:'function', function:{name,description,parameters},
-      })),
-      tool_choice:'auto',
     };
+    if (tools.length) {
+      payload.tools=tools.map(({name,description,parameters}) => ({
+        type:'function', function:{name,description,parameters},
+      }));
+      payload.tool_choice='auto';
+    }
     return this._rawStream(payload, onToken, signal);
   }
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { simulate } from './playTest.js';
 import { supportsTrial, trialSeed } from '../../web/src/gameplay/trials.js';
 import { maxRounds, validRounds } from '../../web/src/gameplay/evolution.js';
@@ -17,7 +18,7 @@ function roundSummary(report) {
   return lines.join('\n');
 }
 
-export function compareFeelTool({ gameService }) {
+export function compareFeelTool({ gameService, memory }) {
   // Retain the summary and derived score, never the recording.
   const recent = new Map();
   return {
@@ -33,7 +34,7 @@ export function compareFeelTool({ gameService }) {
         mode: { type:'string', enum:['demo','record','recap','guide','echo'] },
       },
     },
-    async execute({ gameId, seed = trialSeed, mode = 'demo', sessionId, recording }) {
+    async execute({ gameId, seed = trialSeed, mode = 'demo', sessionId, recording, signal }) {
       const game = await gameService.getById(gameId);
       if (!game) return { ok: false, error: '未找到要对比的作品' };
       if (!supportsTrial(game.genre)) return { ok: false, error: '一局三变支持射击、冒险、平台跳跃、赛车、打砖块和贪吃蛇。当前作品可以使用自动试玩。' };
@@ -62,7 +63,7 @@ export function compareFeelTool({ gameService }) {
         if (!validRounds(game.genre, recordings)) return { ok:false, error:'每局需 1 至 600 帧有效操作，各局种子不能重复。' };
         recordings = recordings.map(({seed,tape}) => ({ seed, tape }));
       }
-      const report = await simulate({ genre: game.genre, config: game.config, seed: seed >>> 0, compare: true, recordings });
+      const {openingEvidence,...report} = await simulate({ genre: game.genre, config: game.config, seed: seed >>> 0, compare: true, recordings },signal);
       const { results, divergence } = report;
       const detail = results.map(r => `${r.title}（${r.label} ${r.value}）得 ${r.score} 分，${(r.frame / 60).toFixed(2)} 秒时${r.status}`);
       const pivot = divergence ? `第 ${divergence} 帧首次出现分数或胜负差异。` : '本次分数和胜负一致，可以接手再试。';
@@ -72,12 +73,15 @@ export function compareFeelTool({ gameService }) {
         const { advice } = report;
         const guide = advice.text + '\n' + (advice.move ? '一招之差 · 原版试演　' : '') + advice.next;
         const summary = recap + '\n' + guide;
+        const replayId=openingEvidence && sessionId && memory?.rememberOpening ? randomUUID() : undefined;
         if (sessionId) {
+          if (replayId) openingEvidence.id=replayId;
+          memory?.rememberOpening?.(sessionId,gameId,recording.updatedAt,openingEvidence);
           recent.delete(cacheKey);
           recent.set(cacheKey, { sessionId, updatedAt:game.updatedAt, summary, guide, echo:structuredClone(report.echo) });
           if (recent.size > 64) recent.delete(recent.keys().next().value);
         }
-        return { ok:true, gameId, readOnly:true, summary, ...report };
+        return { ok:true, gameId, readOnly:true, summary, ...report, replayId };
       }
       return {
         ok: true, gameId, results, divergence, readOnly: true,
