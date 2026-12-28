@@ -63,6 +63,23 @@ export class MemoryStore {
     return this.sessions.get(sessionId);
   }
 
+  // Only derived per-round outcomes survive a restart. Scope them to
+  // one session and one saved game revision, bounded to six recent games.
+  rememberOpening(sessionId,gameId,version,evidence) {
+    if (!sessionId || !version) return;
+    const session=this._ensureSession(sessionId);
+    const previous=(session.openingStudies || []).filter(item=>item.gameId!==gameId);
+    if (evidence) previous.unshift({gameId,version,evidence:structuredClone(evidence)});
+    session.openingStudies=previous.slice(0,6);
+    session.updatedAt=Date.now();
+    this._scheduleSave();
+  }
+
+  getOpening(sessionId,gameId,version) {
+    const rows=this.sessions.get(sessionId)?.openingStudies || [];
+    return structuredClone(rows.find(item=>item.gameId===gameId && item.version===version)?.evidence);
+  }
+
   getPlan(sessionId) {
     return structuredClone(this.sessions.get(sessionId)?.creationPlan || null);
   }
@@ -207,6 +224,7 @@ export class MemoryStore {
             return message;
           }),
           summary: entry.summary || '',
+          openingStudies:Array.isArray(entry.openingStudies) ? entry.openingStudies.slice(0,6) : [],
           creationPlan: Array.isArray(entry.creationPlan?.steps) ? entry.creationPlan : null,
           intents: Array.isArray(entry.intents) ? entry.intents : [],
           createdAt: entry.createdAt || Date.now(),
@@ -230,6 +248,7 @@ export class MemoryStore {
         sessions.push({
           sessionId,
           summary: s.summary || '',
+          openingStudies:s.openingStudies,
           creationPlan: s.creationPlan,
           intents: s.intents.slice(-40),
           createdAt: s.createdAt,
