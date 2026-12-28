@@ -41,6 +41,7 @@ import { manageAssetTool } from './manageAsset.js';
 import { weaveWorldTool } from './weaveWorld.js';
 import { forgeResonanceTool } from './forgeResonance.js';
 import { compareFeelTool } from './compareFeel.js';
+import { studyOpeningTool } from './studyOpening.js';
 import { playTestTool } from './playTest.js';
 import { aiSuggestTool } from './aiSuggest.js';
 import { manageAchievementsTool } from './manageAchievements.js';
@@ -129,6 +130,7 @@ export class ToolRegistry {
     this.register(editScriptTool(this.services));
     this.register(manageNpcTool(this.services));
     this.register(manageAssetTool(this.services));
+    this.register(studyOpeningTool(this.services));
     this.register(playTestTool(this.services));
     this.register(weaveWorldTool(this.services));
     this.register(forgeResonanceTool(this.services));

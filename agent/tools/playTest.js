@@ -1,8 +1,9 @@
 import {publicError} from '../../shared/errors.js';
 import { Worker } from 'node:worker_threads';
 
-export function simulate(workerData) {
+export function simulate(workerData, signal, onProgress) {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const worker = new Worker(new URL(workerData.compare ? './trialWorker.js' : './playTestWorker.js', import.meta.url), {
       workerData, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 64 },
     });
@@ -10,20 +11,31 @@ export function simulate(workerData) {
       reject(new Error('试玩超时，请检查关卡规模或引擎循环'));
       worker.terminate();
     }, 3000);
-    worker.once('message', resolve);
+    const cancel=()=>{
+      clearTimeout(timer);
+      reject(signal.reason);
+      worker.terminate();
+    };
+    signal?.addEventListener('abort',cancel,{once:true});
+    worker.on('message', data=>{
+      if (data?.progress) {
+        if (!signal?.aborted) onProgress?.(data.progress);
+      } else resolve(data);
+    });
     worker.once('error', reject);
     worker.once('exit', () => {
+      signal?.removeEventListener('abort',cancel);
       clearTimeout(timer);
       reject(new Error('试玩引擎未返回结果'));
     });
   });
 }
 
-export async function checkGameplay(game, duration = 10, seed = 42) {
+export async function checkGameplay(game, duration = 10, seed = 42, signal) {
   if (!Number.isFinite(duration) || duration < 1 || duration > 30) {
     throw new Error('试玩时长应在 1 至 30 秒之间');
   }
-  const report = await simulate({ genre: game.genre, config: game.config || {}, duration, seed: seed >>> 0 });
+  const report = await simulate({ genre: game.genre, config: game.config || {}, duration, seed: seed >>> 0 }, signal);
   report.status = { running: '仍在运行', over: '已结束', won: '已通关', invalid: '数值异常' }[report.outcome];
   return report;
 }
@@ -41,23 +53,23 @@ export function playTestTool({ gameService }) {
       },
       required: ['gameId'],
     },
-    async execute({ gameId, duration = 10, seed, sessionId }) {
+    async execute({ gameId, duration = 10, seed, signal }) {
       if (!gameService) return { ok: false, error: 'Game service not ready' };
       if (!gameId) return { ok: false, error: 'gameId is required' };
 
       const game = await gameService.getById(gameId);
       if (!game) return { ok: false, error: `Game not found: ${gameId}` };
 
-      return testSnapshot(game,duration,seed,gameId);
+      return testSnapshot(game,duration,seed,gameId,signal);
     },
   };
 }
 
 // Reuse the exact configuration captured by a run, even during editor updates.
-export async function testSnapshot(game, duration, seed, gameId = game.id) {
+export async function testSnapshot(game, duration, seed, gameId = game.id, signal) {
   let report;
   try {
-    report = await checkGameplay(game, duration, seed);
+    report = await checkGameplay(game, duration, seed, signal);
   } catch (err) {
     return { ok: false, error: publicError(err) };
   }
