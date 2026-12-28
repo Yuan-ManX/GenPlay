@@ -29,10 +29,22 @@ function toChat(message) {
   return chat;
 }
 
-export async function runAction(name, args, tool, signal) {
+// Native progress is shared by local actions and model calls. Only publish
+// stage names and counters, never arbitrary partial tool payloads.
+function publishProgress(emit,tool,partial) {
+  const data=partial?.details?.progress;
+  if (!data || !['variants','replays','validation'].includes(data.stage)) return;
+  const {stage,completed,total}=data;
+  if (Number.isSafeInteger(completed) && Number.isSafeInteger(total) && completed>=0 && completed<=total) {
+    emit?.({type:'tool_progress',tool,stage,completed,total});
+  }
+}
+
+export async function runAction(name, args, tool, signal, emit) {
   const tools = tool ? [tool] : [];
   const call = action({name,args,id:'local'});
   const {result} = await runToolCall(call, {
+    onUpdate:partial=>publishProgress(emit,name,partial),
     tools, signal, context:{messages:[],tools},
     assistantMessage:{role:'assistant',content:[call],timestamp:Date.now(),stopReason:'toolUse'},
   });
@@ -97,6 +109,7 @@ export async function runSession({provider, messages, tools, schemas, signal, em
     if (!directions?.pending() && event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
       emit?.({type:'reply_token',chunk:event.assistantMessageEvent.delta});
     }
+    if (event.type==='tool_execution_update') publishProgress(emit,event.toolName,event.partialResult);
     if (event.type === 'tool_execution_end') await onResult(event.toolCallId,event.toolName,event.result);
   }, signal, streamTurn);
   if (failed) throw new Error('模型回复未完成');
