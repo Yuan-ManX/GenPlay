@@ -6,7 +6,7 @@ import { greeting, studioGuide } from './studioGuide.js';
 import { asksForEcho, asksForPlayAdvice, asksForReview, extractTweakInline } from './planner.js';
 import { runtime, toolLabel } from '../../shared/genplay.js';
 import { createGenPlayTurn, runOnlineTurn } from './genplayRuntime.js';
-import { runCreationPlan } from './creationPlan.js';
+import { proposeOpening, runCreationPlan } from './creationPlan.js';
 import { MemoryStore } from './memory.js';
 import { ArtifactMemory } from './artifactMemory.js';
 import { SelfReflector } from './reflector.js';
@@ -296,6 +296,12 @@ export class AgentOrchestrator {
         planStatus: this.planStatus(sessionId), game,
       });
       const turn = await runOnlineTurn(this, { message, sessionId, context, emit, history, focusGameId, systemPrompt, signal });
+      const study=turn.toolResults.find(t=>t.tool==='study_opening' && t.result.ok)?.result;
+      if (study?.opening?.choice && study.gameId===turn.lastGameId && !signal?.aborted) {
+        const proposal=await proposeOpening(this,{sessionId,emit,signal},study);
+        if (proposal.error) turn.reply+='\n'+proposal.error;
+        else turn.creationPlan=proposal.creationPlan;
+      }
       return this.finishMessage({ ...turn, sessionId, message, emit, signal, runtime: runtime.online });
     }
 
@@ -381,7 +387,7 @@ export class AgentOrchestrator {
     while (turn.canRun()) {
       const last = toolResults.at(-1);
       if (last) {
-        if (!last.result.ok || ['agent_explain','weave_world','forge_resonance','compare_feel','run_playbook','delete_game','publish_game','edit_config_field','play_test','undo_redo','recall_memory','list_games'].includes(last.tool)) break;
+        if (!last.result.ok || ['agent_explain','weave_world','forge_resonance','compare_feel','run_playbook','delete_game','publish_game','edit_config_field','play_test','study_opening','undo_redo','recall_memory','list_games'].includes(last.tool)) break;
         if (!this.isCompoundIntent(remaining,'') || this._allCompoundBucketsCovered(remaining,toolResults.map(t => t.tool))) break;
       }
       const pick = await this.provider.pickTool({
@@ -475,6 +481,8 @@ export class AgentOrchestrator {
     const meta = { intent:{name:intent.name}, toolTrace, runtime, checks };
     if (toolResults.some(t=>t.tool!=='agent_explain')) meta.activity = this.getLastTrace(sessionId);
     if (turn.trials.size) meta.trials = [...turn.trials.values()];
+    const opening=toolResults.find(t=>t.result.opening)?.result.opening;
+    if (opening && !creationPlan?.opening) meta.opening=opening;
     if (creationPlan) meta.creationPlan = creationPlan;
     if (lastGameId) meta.currentGameId = lastGameId;
     if (critique) meta.critique = { score: critique.score, issues: critique.issues.length };
@@ -488,6 +496,7 @@ export class AgentOrchestrator {
 
     if (emit) emit({ type: 'reply', reply });
     const topLevel = {
+      ...(meta.opening && {opening:meta.opening}),
       ...(creationPlan ? {creationPlan} : {}),
       ...(directions.length && {directions}),
       sessionId, runtime, checks, reply, intent, toolTrace, toolResults, editorActions,
@@ -626,13 +635,13 @@ export class AgentOrchestrator {
     if (toolName === 'dispatch_crew') return !!args.brief || !!args.genre || true;
     if (toolName === 'run_playbook') return !!(args.playbook && args.gameId);
     if (toolName === 'edit_game') return !!args.gameId;
-    if (['debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation'].includes(toolName)) return !!args.gameId;
+    if (['debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation'].includes(toolName)) return !!args.gameId;
     if (['list_games','generate_config','help','creative_ideate','recall_memory'].includes(toolName)) return true;
     return !!args;
   }
 
   toolNeedsGameId(toolName) {
-    return ['edit_game','debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','run_playbook'].includes(toolName);
+    return ['edit_game','debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','run_playbook'].includes(toolName);
   }
 
   /**
@@ -771,7 +780,7 @@ export class AgentOrchestrator {
 
   isSufficientResult(toolName, r) {
     if (!r.ok) return true;
-    if (['create_game','generate_game_template','publish_game','run_game','debug_game','creative_ideate','rapid_iterate','generate_npc','generate_asset','procedural_level','configure_game_meta','remix_game','dispatch_crew','edit_config_field','edit_script','manage_npc','manage_asset','play_test','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','recall_memory','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','explore_community','manage_community'].includes(toolName)) return true;
+    if (['create_game','generate_game_template','publish_game','run_game','debug_game','creative_ideate','rapid_iterate','generate_npc','generate_asset','procedural_level','configure_game_meta','remix_game','dispatch_crew','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','recall_memory','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','explore_community','manage_community'].includes(toolName)) return true;
     return false;
   }
 
@@ -836,7 +845,7 @@ export class AgentOrchestrator {
     // Read-only lookups should not fan out into mutating extras. A recall
     // query that mentions a theme keyword ("我们之前聊过的赛博朋克") must stay
     // a recall instead of also trying to restyle the current game.
-    if (['agent_explain','play_test','undo_redo','edit_config_field'].includes(currentTool)) return [];
+    if (['agent_explain','play_test','study_opening','undo_redo','edit_config_field'].includes(currentTool)) return [];
     if (currentTool === 'forge_resonance' || currentTool === 'weave_world' || currentTool === 'compare_feel' || currentTool === 'run_playbook' || currentTool === 'recall_memory' || currentTool === 'list_games' || currentTool === 'manage_community') return [];
     const buckets = this._intentBuckets();
     const out = [];
