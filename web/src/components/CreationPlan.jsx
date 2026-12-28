@@ -1,4 +1,5 @@
 import { canRehearse } from '../../../shared/design.js';
+import OpeningStudy from './OpeningStudy.jsx';
 import PlanRehearsal from './PlanRehearsal.jsx';
 import { useI18n } from '../i18n/Language.jsx';
 import DesignFields from './DesignFields.jsx';
@@ -27,6 +28,7 @@ export default function CreationPlan({ plan, sessionId, live=false, current=true
       <span role="status">{interrupted ? tr("待核对") : tr(states[plan.status])}</span>
     </div>
     <progress aria-label={tr("计划完成步数")} value={done} max={plan.steps.length} />
+    {plan.opening && <OpeningStudy study={plan.opening}/>}
     <ol>
       {plan.steps.map((step,i) => <li key={i} data-state={step.status}>
         <span className="gp-plan-number">{step.status==='done' ? '✓' : i+1}</span>
@@ -62,6 +64,11 @@ export default function CreationPlan({ plan, sessionId, live=false, current=true
         : <>
           {sessionId && canRehearse(plan) && <button className="gp-try-plan" onClick={()=>setRehearsing(true)}>▷ {tr('试玩完整计划')}</button>}
           {rehearsing && <PlanRehearsal key={plan.revision} sessionId={sessionId} planId={plan.revision}
+            adopt={study=>{
+              setRehearsing(false);
+              const message=tr('将开局建议加入计划');
+              send(message,plan.revision,message,{opening:{param:study.param,value:study.choice.value}});
+            }}
             close={()=>setRehearsing(false)} execute={()=>command('执行计划')}/>}
           <button className="gp-plan-go" onClick={()=>command(done ? '继续计划' : '执行计划')}>{done ? tr("继续计划") : tr("开始执行")}</button>
           {done+1<plan.steps.length && <button onClick={()=>command('执行下一步')}>{tr("只做下一步")}</button>}

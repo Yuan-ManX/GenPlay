@@ -1,3 +1,5 @@
+import { openingProfiles } from '../../../shared/opening.js';
+import OpeningStudy from './OpeningStudy.jsx';
 import { useI18n } from '../i18n/Language.jsx';
 import { runtimeLabel, toolLabel } from '../../../shared/genplay.js';
 import { useState, useRef, useEffect, useCallback } from 'react';
@@ -234,7 +236,7 @@ const SUGGESTION_MAP = {
 };
 
 // Inspiration prompt gallery for empty state
-export default function ChatPanel({ request, onBusy, sessionId, onSessionChange, onGamesChanged, selectedGameId, onSelectGame }) {
+export default function ChatPanel({ selectedGenre, request, onBusy, sessionId, onSessionChange, onGamesChanged, selectedGameId, onSelectGame }) {
   const tr = useI18n();
   const [messages, setMessages] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
@@ -276,8 +278,8 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
   // Allow other components (e.g. StudioPanel AI-suggest chips) to send a
   // message into the chat by emitting 'chat:send'.
   useEffect(() => {
-    const off = events.on('chat:send', ({ message }) => {
-      if (message) send(message);
+    const off = events.on('chat:send', ({ message,display,planEdit }) => {
+      if (message) send(message,undefined,display,planEdit);
     });
     return off;
   }, [selectedGameId, sessionId]);
@@ -368,6 +370,10 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
               idx: i, tool: data.tool, ok: null, status: 'run',
               message: data.args ? _shortArgs(data.args) : '',
             }]);
+          } else if (type==='tool_progress' && data?.tool) {
+            const stage={variants:'试算参数',replays:'核对回放',validation:'复测'}[data.stage];
+            if (stage) setStreamTrace(prev=>prev.map(line=>line.tool===data.tool && line.status==='run'
+              ? {...line,message:tr(stage)+' '+data.completed+'/'+data.total} : line));
           } else if (type === 'tool_end' && data?.tool) {
             setStreamTrace((prev) => {
               // Update the latest matching 'run' line for this tool.
@@ -420,7 +426,7 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         const meta = {
-          intent: res.intent, runtime: res.runtime, checks:res.checks, creationPlan:res.creationPlan,
+          intent: res.intent, runtime: res.runtime, checks:res.checks, opening:res.opening, creationPlan:res.creationPlan,
           toolTrace: res.toolResults?.map?.((t) => ({ tool: t.tool, ok: t.result.ok })),
           currentGameId: res.currentGameId,
         };
@@ -506,7 +512,7 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
   useEffect(()=>{onBusy(loading);},[loading,onBusy]);
   const quickLabels = ['太空射击','创作织境','创意灵感','规划一款游戏'];
   const prompts = selectedGameId
-    ? ['自动试玩 5 秒','对比三种手感','回顾上次创作','给我改进建议']
+    ? ['自动试玩 5 秒','对比三种手感','回顾上次创作',Object.hasOwn(openingProfiles,selectedGenre)?'优化开局':'给我改进建议']
     : ['创建一个射击游戏','创建织境「星灯渡口」，晚霞，风铃，点亮获得护盾','给我5个游戏创意','创作计划：创建一个射击游戏，然后自动试玩 5 秒'];
 
   return (
@@ -533,7 +539,8 @@ export default function ChatPanel({ request, onBusy, sessionId, onSessionChange,
               {m.role === 'user' ? tr("我") : 'G'}
             </div>
             <div className="msg-body">
-              <div className="msg-bubble">{m.content}</div>
+              <div className="msg-bubble">{m.role==='assistant' && (m.meta?.opening || m.meta?.creationPlan || m.meta?.intent?.name==='creation_plan') ? tr(m.content) : m.content}</div>
+              {m.meta?.opening && <OpeningStudy study={m.meta.opening}/>}
               {m.meta?.creationPlan && <CreationPlan sessionId={sessionId} plan={m.meta.creationPlan} current={i===latestPlan && !livePlan}
                 send={loading ? null : send} selectedGameId={selectedGameId} onSelectGame={onSelectGame} />}
               {m.meta?.checks?.map(check => <PlayEvidence key={check.id} check={check}
@@ -764,7 +771,7 @@ function buildSuggestions(toolResults) {
   const seen = new Set();
   const created = toolResults.findLast(t => ['create_game', 'generate_game_template', 'remix_game'].includes(t.tool) && t.result?.ok);
   if (supportsTrial(created?.result?.game?.genre)) {
-    out.push({ label: '录一局', message: '录一局' }, { label: '一局三变', message: '一局三变' });
+    out.push({ label:'优化开局',message:'优化开局' }, { label: '录一局', message: '录一局' }, { label: '一局三变', message: '一局三变' });
   }
   for (let i = toolResults.length - 1; i >= 0 && out.length < 4; i--) {
     const last = toolResults[i];

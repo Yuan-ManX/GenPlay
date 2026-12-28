@@ -8,6 +8,7 @@ import { weaveMarks, weaveTriggers, weaveEffects, weaveMotion, weaveSkies, weave
 import { useI18n } from '../i18n/Language.jsx';
 
 const labels = {
+  fireRate:'射击间隔（帧）',snakeSpeed:'每秒步数',ballSpeed:'球速',obstacleSpeed:'障碍速度',
   melody:'旋律',name:'游戏名称',brief:'创作描述',genre:'游戏类型',description:'创作描述',theme:'视觉主题',speed:'移速',hp:'生命值',
   enemySpeed:'敌人速度',enemyHp:'敌人生命值',difficulty:'难度',mood:'音乐情绪',bars:'小节',seed:'种子',
   duration:'试玩秒数',goal:'胜利条件',tempo:'BPM',sky:'天空',voice:'音色',motion:'动作',

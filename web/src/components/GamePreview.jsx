@@ -1,5 +1,6 @@
 import { useI18n } from '../i18n/Language.jsx';
 import { useEffect, useRef, useState } from 'react';
+import { createLane, supportsTrial } from '../gameplay/trials.js';
 import { getEngine, getLabel } from '../gameplay/registry.js';
 import {
   setupPlayfield, bindGamePointer, FX_PRESETS, createFx, updateFx, renderFx,
@@ -172,6 +173,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
 
     let journeyRecorder, previous, assisted;
     setSailing(null);
+    let lane;
     const reset = (fresh=false) => {
       if (fresh===true) previous=undefined;
       pausedRef.current = false;
@@ -180,7 +182,10 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
         journeyRecorder = createJourney();
         setJourney({ count: 0 });
       }
-      const s = engine.init(field, game?.config || {}, game?.id, previous, game?.startChapter);
+      if (!game?.id && Number.isInteger(game?.trialSeed) && supportsTrial(genre)) {
+        lane=createLane(genre,game,game.trialSeed);
+      }
+      const s = lane?.state ?? engine.init(field, game?.config || {}, game?.id, previous, game?.startChapter);
       previous = stateRef.current = s;
       if (composing) setRelay(s.relay ? {...s.relay} : null);
       setChapter(genre === 'weave' && s.chapters?.length > 1 ? { title:s.title, index:s.chapter } : null);
@@ -263,7 +268,8 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
           }
           if (invincibleRef.current || godmodeRef.current || speedRef.current !== 1) assisted = true;
           if (assisted && s.relay) s.relay.assisted=true;
-          engine.update(s, input);
+          if (lane) lane.step(input);
+          else engine.update(s, input);
           engine.audio?.(s, audio, track);
           if (journeyRecorder?.step(s, input)) setJourney(journeyRecorder.snapshot());
           acc -= step;
@@ -474,7 +480,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       events.off('runtime:save-checkpoint', onSaveCheckpoint);
       events.off('runtime:load-checkpoint', onLoadCheckpoint);
     };
-  }, [composing, genre, game?.id, JSON.stringify(game?.config), JSON.stringify(game?.vfx), JSON.stringify(game?.environment), JSON.stringify(game?.audio?.composed), JSON.stringify(game?.meta?.achievements)]);
+  }, [composing, genre, game?.id, game?.trialSeed, JSON.stringify(game?.config), JSON.stringify(game?.vfx), JSON.stringify(game?.environment), JSON.stringify(game?.audio?.composed), JSON.stringify(game?.meta?.achievements)]);
 
   const palette=game?.theme?.palette;
   const handleRestart = () => resetRef.current?.();
