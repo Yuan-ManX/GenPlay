@@ -5,16 +5,18 @@ import { getEngine } from '../gameplay/registry.js';
 import { api } from '../services/api.js';
 import { actionsFor, describeChange, maxRounds, replayTrial, tryMove } from '../gameplay/evolution.js';
 import PlayRecorder, { actionLabels } from './PlayRecorder.jsx';
+import OpeningReplay from './OpeningReplay.jsx';
 import EchoVoyage from './EchoVoyage.jsx';
 import '../styles/trial.css';
 
-export default function TrialStudio({ request, sessionId, onSession, onClose, onSaved, onOpen }) {
+export default function TrialStudio({ request, sessionId, onSession, onClose, onSaved, onOpen, onStudy }) {
   const tr = useI18n();
   const dialog = useRef(null);
   const [game, setGame] = useState(null);
   const [error, setError] = useState('');
   const [recording, setRecording] = useState(!!request.payload?.record);
   const [evolution, setEvolution] = useState(null);
+  const [opening,setOpening]=useState(null);
   const [echo, setEcho] = useState(request.payload?.echo);
   const [saved, setSaved] = useState({});
   const [seed, setSeed] = useState(request.payload?.seed ?? trialSeed);
@@ -26,6 +28,7 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
   useEffect(() => {
     const node = dialog.current;
     setGame(null);
+    setOpening(null);
     setError('');
     setEvolution(null);
     setEcho(request.payload?.echo);
@@ -49,25 +52,28 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
       onKeyDown={e => { if (!echo || e.ctrlKey || e.metaKey) e.stopPropagation(); }}
       onKeyUp={e => { if (!echo) e.stopPropagation(); }}>
       <header>
-        <div><small>GENPLAY　/　PLAY STUDIO</small><h2 id="trial-title">{echo ? tr("回声航路") : recording ? tr("录一局") : evolution ? tr("三局定手感") : tr("一局三变")}</h2></div>
+        <div><small>GENPLAY　/　PLAY STUDIO</small><h2 id="trial-title">{opening ? tr("开局调优") : echo ? tr("回声航路") : recording ? tr("录一局") : evolution ? tr("三局定手感") : tr("一局三变")}</h2></div>
         <button className="btn-ghost" onClick={onClose}>{tr("返回工作室 ×")}</button>
       </header>
       {error ? <p role="alert">{error}</p> : game
-        ? echo
+        ? opening
+          ? <OpeningReplay game={game} study={opening} recordings={evolution.recordings}
+              back={()=>setOpening(null)} review={onStudy && (()=>onStudy(game.id,tr('按实玩优化开局'),evolution.replayId))}/>
+          : echo
           ? <EchoVoyage game={game} echo={echo} sessionId={sessionId} onOpen={onOpen}
               onBack={evolution ? () => setEcho(null) : null} onSaved={onSaved} />
           : recording
           ? <PlayRecorder game={game} seed={seed} sessionId={sessionId} onSession={onSession}
               previous={evolution?.recordings} onBack={() => setRecording(false)}
               onResult={result => { setEvolution(result); setRecording(false); }} />
-          : <Session game={game} initialSeed={seed} onSaved={onSaved} evolution={evolution}
+          : <Session game={game} sessionId={sessionId} onStudy={setOpening} initialSeed={seed} onSaved={onSaved} evolution={evolution}
               saved={saved} setSaved={setSaved} onRecord={startRecording} onEcho={setEcho} />
         : <p role="status">{tr("正在读取已保存的作品…")}</p>}
     </dialog>
   );
 }
 
-function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSaved, onEcho }) {
+function Session({ game, sessionId, onStudy, initialSeed, onSaved, evolution, onRecord, saved, setSaved, onEcho }) {
   const tr = useI18n();
   const [demoSeed, setDemoSeed] = useState(initialSeed);
   const [index, setIndex] = useState((evolution?.rounds.length || 1) - 1);
@@ -176,6 +182,21 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
     };
   }, [game, seed, engine, evolution, index, move]);
 
+  async function study() {
+    if (busy) return;
+    controls.current.pause();
+    setBusy('opening');
+    setError('');
+    try {
+      const {result}=await api.editorAction('study_opening',{gameId:game.id,requireReplay:true},sessionId);
+      if (!result.ok) throw new Error(result.error);
+      if (game.updatedAt!==result.sourceVersion) throw new Error('原作已更新，请重新开始对比');
+      if (result.replayId!==evolution.replayId) throw new Error('录制已更新，请重新查看回放。');
+      onStudy(result.opening);
+    } catch (err) { setError(tr(err.message)); }
+    finally { setBusy(''); }
+  }
+
   async function save(key) {
     if (busy || saved[draftKey(key)]) return;
     controls.current.pause();
@@ -200,7 +221,7 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
           {evolution.rounds.map((r,i) => <button key={r.seed} aria-pressed={index === i}
             onClick={() => { setPreviewMove(false); setIndex(i); }}>{tr("第")} {i + 1} {tr("局")}</button>)}
         </div>
-        <b>{edited ? tr("已接管 · 当前操作已改变") : move ? tr("试演中 · 原录制已保留") : '你的操作 · ' + round.frames + ' 帧'}</b>
+        <b>{edited ? tr("已接管 · 当前操作已改变") : move ? tr("试演中 · 原录制已保留") : tr('你的操作 · {n} 帧',{n:round.frames})}</b>
         <span>{tr("每局试算")} {evolution.candidates} {tr("档，先减少退步，再争取更多改善。")}</span>
         {!edited && !move && !round.better.length && <span>{tr("这局没有分支超过原版。")}</span>}
       </div>}
@@ -210,6 +231,9 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
           <span>{advice.text}</span>
           <p>{advice.next}</p>
         </div>
+        {evolution.replayId && <button className="btn-primary" disabled={!!busy} onClick={study}>
+          {tr(busy==='opening'?'试算中…':'按实玩优化开局')}
+        </button>}
         {advice.move && <button className="btn-ghost" aria-pressed={previewMove}
           onClick={() => { setIndex(advice.move.index); setPreviewMove(!previewMove); }}>
           {move ? tr("恢复录制") : tr("试这一招")}
@@ -269,7 +293,7 @@ function Session({ game, initialSeed, onSaved, evolution, onRecord, saved, setSa
             {live ? tr("接管中") : view.ended ? tr("从头接管") : tr("从这里接管")}
           </button>
           <button className="btn-ghost" disabled={!!busy} onClick={() => onRecord(seed)}>
-            {!evolution ? tr("录一局") : evolution.rounds.length === maxRounds ? tr("清空回放，另录一组") : '录第 ' + (evolution.rounds.length + 1) + ' 局'}
+            {!evolution ? tr("录一局") : evolution.rounds.length === maxRounds ? tr("清空回放，另录一组") : tr('录第 {n} 局',{n:evolution.rounds.length+1})}
           </button>
           {!evolution && <button className="btn-ghost" onClick={() => setDemoSeed(s => (s + 1) >>> 0)}>{tr("换一局 · #")}{seed}</button>}
           <div className="trial-pad">

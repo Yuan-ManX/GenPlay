@@ -120,7 +120,7 @@ export default function PlayRecorder({ game, seed, sessionId, onSession, onResul
     } catch (err) {
       if (controls.current !== capture) return;
       capture.pause('done');
-      setError(err.message);
+      setError(tr(err.message));
       setBusy(false);
     }
   }
@@ -131,7 +131,7 @@ export default function PlayRecorder({ game, seed, sessionId, onSession, onResul
     <canvas ref={canvas} width="640" height="400" aria-label={tr("实玩录制画布")} />
     {view && <>
       <div className="record-line">
-        <b>{({ready:'按下方向键或下方按钮开始',live:'录制中',paused:'已暂停，操作即可继续',done:'录制结束',busy:'正在试算'})[view.mode]}</b>
+        <b>{tr(({ready:'按下方向键或下方按钮开始',live:'录制中',paused:'已暂停，操作即可继续',done:'录制结束',busy:'正在试算'})[view.mode])}</b>
         <span>{view.score} {tr("分")}　{(view.frame / 60).toFixed(2)} / 10 s</span>
       </div>
       <progress max={trialFrames} value={view.frame} aria-label={tr("录制进度")} />
@@ -153,10 +153,10 @@ export default function PlayRecorder({ game, seed, sessionId, onSession, onResul
         </div>
         {running && <button className="btn-ghost" onClick={() => controls.current.pause()}>{tr("暂停")}</button>}
         <button className="btn-ghost" disabled={busy} onClick={() => controls.current.reset()}>{tr("重录")}</button>
-        <button className="btn-primary" disabled={busy || !view.frame} onClick={evolve}>{busy ? tr("试算中…") : previous.length ? '合并试算 ' + (previous.length + 1) + ' 局' : tr("用这局进化")}</button>
+        <button className="btn-primary" disabled={busy || !view.frame} onClick={evolve}>{busy ? tr("试算中…") : previous.length ? tr('合并试算 {n} 局',{n:previous.length+1}) : tr("用这局进化")}</button>
         {previous.length > 0 && <button className="btn-ghost" disabled={busy} onClick={onBack}>{tr("返回回放")}</button>}
       </div>
-      <p>{tr("每局录满 1 秒可织成回声航路。开始试算时会发送本组")} {previous.length + 1} {tr("局的游戏动作，GenPlay 只暂存结果摘要和生成的乐谱，不计入成绩。")}</p>
+      <p>{tr("每局录满 1 秒可织成回声航路。开始试算时会发送本组")} {previous.length + 1} {tr("局的游戏动作，保存测量摘要，不保存操作序列或计入成绩。")}</p>
     </>}
     {error && <p role="alert">{error}</p>}
   </div>;
