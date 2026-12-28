@@ -80,6 +80,8 @@ You can also turn a recorded run into music. Record at least one second, evolve 
 
 ## Working with GenPlay Agent
 
+- **Tune the opening.** Select a shooter, platformer, adventure, racing, brick breaker or snake game and type `Optimize opening`. Three simulated play styles try up to six settings. The best candidate must shorten time to the first meaningful event again on a second seed with four frames of input delay, without losing a previously successful run. Try it in **Play full plan** before applying it. If recordings exist for this version in the current session, they also inform the choice.
+- **Use your own controls.** Choose **Record** → **Evolve this run** → **Optimize from replays**. Scrub the original and the candidate together. If a faster setting made a run worse, **Inspect regression** jumps to the affected run. **Draft plan for review** keeps changes pending until you approve them. The local session retains measurements for the latest group of up to three runs per game, across six recent games. The action sequence is discarded after analysis on the server and only remains in the open replay window. Reopen the session and type `Optimize from replays` to reuse measurements for an unchanged game.
 - **Play before saving.** Try `Plan first: Create an adventure game, dash then crystal for a shield`. Choose **Play full plan** to take the controls. When you adjust a saved game, switch between the original and the proposed settings. Return to the plan to revise it or run it to save.
 - **Change direction mid-run.** During live online creation, send an update such as `Keep the level, give the player 6 HP`. The current action finishes. GenPlay skips the remaining outdated steps and replans with the latest game state and playtest results.
 
