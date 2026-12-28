@@ -172,6 +172,7 @@ export default function App() {
               <section className="col col-chat" hidden={view==='studio'}>
                 <ChatPanel request={request} onBusy={setBusy} sessionId={sessionId}
                   onSessionChange={setSessionId} onGamesChanged={refreshGames}
+                  selectedGenre={games.find(game=>game.id===selectedGameId)?.genre}
                   selectedGameId={selectedGameId} onSelectGame={setSelectedGameId}/>
               </section>
               <section className="col col-studio" hidden={view==='chat'}>
@@ -182,6 +183,12 @@ export default function App() {
             </main>
           )}
           {trial && <TrialStudio request={trial} sessionId={sessionId} onSession={setSessionId}
+            onStudy={busy ? null : (gameId,display,replayId)=>{
+              setTrial(null);
+              setSelectedGameId(gameId);
+              setLayout(narrow ? 'chat' : 'split');
+              events.emit('chat:send',{message:'按实玩优化开局 game#'+gameId,display,planEdit:{replayId}});
+            }}
             onOpen={gameId => { setTrial(null); events.emit('studio:select-game',{gameId}); }}
             onClose={() => setTrial(null)} onSaved={refreshGames} />}
           <CommandPalette

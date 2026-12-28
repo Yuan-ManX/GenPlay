@@ -1,3 +1,4 @@
+import { extraTuning } from './opening.js';
 import { resonanceSchema } from './campaignDesign.js';
 // The workbench and the planner use the same editable subset of the studio tools.
 import { melodyField } from './weaveScore.js';
@@ -29,7 +30,7 @@ export const designActions = {
     motion:choice(Object.keys(weaveMotion)), branching:{type:'boolean'},
     rules:{type:'array',minItems:1,maxItems:5,items:weaveRuleSchema}},['goal','tempo','rules']),
   apply_style_theme:record({theme:choice(['retro_pixel','cyberpunk','sakura','arcade','sunset','ocean','forest'])},['theme']),
-  tweak_params:record({speed,hp:integer(1,10000),enemySpeed:speed,enemyHp:integer(1,10000),
+  tweak_params:record({...extraTuning,speed,hp:integer(1,10000),enemySpeed:speed,enemyHp:integer(1,10000),
     difficulty:choice(['easy','normal','hard','hell'])}),
   compose_music:record({mood:choice(['calm','intense','boss','menu','victory']),bars:integer(1,16),seed},['mood']),
   play_test:record({duration:integer(1,30),seed}),

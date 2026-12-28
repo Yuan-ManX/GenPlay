@@ -111,6 +111,15 @@ export default {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s.W, s.H);
 
+    // Fit the authored board inside the playfield without changing its grid.
+    const width=s.cols*s.cell, height=s.rows*s.cell;
+    const scale=Math.min(s.W/width,s.H/height);
+    ctx.save();
+    ctx.translate((s.W-width*scale)/2,(s.H-height*scale)/2);
+    ctx.scale(scale,scale);
+    ctx.strokeStyle='rgba(120,255,184,.38)';
+    ctx.strokeRect(0,0,width,height);
+
     // 网格
     ctx.strokeStyle = 'rgba(255,255,255,0.05)';
     for (let i = 0; i <= s.cols; i++) {
@@ -141,5 +150,6 @@ export default {
     const ex = head.x * s.cell + s.cell / 2 + s.dir.x * 4;
     const ey = head.y * s.cell + s.cell / 2 + s.dir.y * 4;
     ctx.beginPath(); ctx.arc(ex - 3, ey - 2, 2, 0, Math.PI * 2); ctx.arc(ex + 3, ey - 2, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   },
 };

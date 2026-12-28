@@ -75,7 +75,10 @@ export function createLane(genre, variant, seed) {
 // The tape stores gameplay actions only. Seeking rebuilds the three worlds from
 // the same seed and replays the prefix, so no full-frame snapshots are needed.
 export function createTrial(game, seed = trialSeed, steps) {
-  const options = variants(game, steps);
+  return createTimeline(game,seed,variants(game,steps));
+}
+
+export function createTimeline(game,seed,options) {
   const reset = () => options.map(v => createLane(game.genre, v, seed));
   let lanes = reset();
   let frame = 0;
