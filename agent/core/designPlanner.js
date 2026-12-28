@@ -1,3 +1,4 @@
+import { extraTuning, openingProfiles } from '../../shared/opening.js';
 import { branchRule, creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
 import { scoreProblem } from '../../shared/weaveScore.js';
 import { designActions, designSchema } from '../../shared/design.js';
@@ -35,6 +36,13 @@ export function compileDesign(agent, proposal, game, previousTrial) {
   if (tuning) {
     const config = create ? getTemplate(create.genre).config : weave ? {} : game.config;
     for (const field of Object.keys(tuning)) {
+      if (Object.hasOwn(extraTuning,field)) {
+        const profile=openingProfiles[create?.genre ?? game?.genre];
+        if (profile?.param!==field || !Number.isFinite(config?.[profile.group]?.[profile.key])) {
+          return {error:'Unsupported tuning field for this game. Omit ' + field};
+        }
+        continue;
+      }
       const actor = field.startsWith('enemy') ? 'enemy' : 'player';
       const key = field.replace(/^enemy/,'').toLowerCase();
       if (field === 'difficulty' ? !config?.player && !config?.enemy : !Number.isFinite(config?.[actor]?.[key])) {

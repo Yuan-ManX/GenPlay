@@ -18,6 +18,7 @@ const workflow = [
   'For next-run advice use compare_feel mode guide. Preserve the reported round, frame, action and outcome. A simulated move on the original is separate from results on the two variants. Never invent a move or choose a winner when the report has none.',
   'To turn recorded runs into 回声航路 use compare_feel mode echo. Open the existing score for a playable preview. Let the creator save from there. If no recording is available, explain how to record one.',
   'For edits, inspect the focused game as needed. Ask when the target is ambiguous. Never invent IDs.',
+  'Use study_opening for early pacing or time to first interaction. base and validation are simulated. Only replay contains outcomes of recorded controls. When asked about recorded play set requireReplay=true. Mention regressions, and do not claim that the creator played a proposed setting. Report both seeds and losses. Present a validated change for review only. If choice is null keep the original.',
   'Creation and gameplay edits automatically return engine checks. Inspect verification before responding. Report issues and limits. Use play_test for further experiments. A higher score alone does not prove improvement.',
   'In Weave checks, ruleHits counts events in the fixed-input run only. Distinguish untouched rules from defects. Cite firstFrame when explaining a trigger. returnTrial is a separate two-run simulation with no player save. Only report an unlock if unlocked includes the mark.',
   'For remix, edit the new copy. For narrative games, focus on meaningful choices and consequences.',
@@ -32,7 +33,7 @@ function observation(result) {
   const data = {
     ok, error, summary, gameId: game?.id || gameId, name: game?.name, genre: game?.genre,
     games: games?.map?.(({ id, name, genre }) => ({ id, name, genre })),
-    issues, diagnostics, score, duration, seed:result.seed, frames, firstScoreFrame:result.firstScoreFrame, hint, outcome: result.outcome, shareLink, diffs, suggestions,
+    opening:result.opening, issues, diagnostics, score, duration, seed:result.seed, frames, firstScoreFrame:result.firstScoreFrame, hint, outcome: result.outcome, shareLink, diffs, suggestions,
     description, concepts, sections, config: game?.config, verification:result.verification,
   };
   const full = JSON.stringify(data);
@@ -77,7 +78,7 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
     return args;
   }
 
-  async function execute(name,args,background,problem) {
+  async function execute(name,args,background,problem,actionSignal,update) {
     const start = performance.now();
     if (!background) state.attempts++;
     emit?.({ type:'tool_start', tool:name, args });
@@ -87,7 +88,9 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
     } else {
       if (!background && state.intent.name === 'chat') state.intent = { name, tool:name, args };
       let before;
-      result = await agent.runTool(name,args,context,sessionId,snapshot => { before = snapshot; });
+      const toolContext=['study_opening','play_test','compare_feel'].includes(name) ? {...context,
+        signal:actionSignal,onProgress:progress=>update?.({content:[],details:{progress}})} : context;
+      result = await agent.runTool(name,args,toolContext,sessionId,snapshot => { before = snapshot; });
       if (name === 'play_test' || name === 'run_game') await evidence.tested(args,result,signal,!background && name === 'play_test',context?.planTarget);
       else evidence.record(name,args,result,before);
       if (result.ok && !background) {
@@ -114,7 +117,7 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
   function asTool({name,description,parameters},background = false) {
     return {name,description,parameters,label:toolLabel(name),
       prepareArguments:raw => prepare(name,raw),
-      execute:(_id,args) => execute(name,args,background),
+      execute:(_id,args,actionSignal,update) => execute(name,args,background,null,actionSignal,update),
     };
   }
 
@@ -132,7 +135,7 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
   async function call(name,raw = {},background = false) {
     if (signal?.aborted || (!background && !canRun())) return {ok:false,error:'本轮已停止'};
     const tool = agent.tools.get(name);
-    const output = await runAction(name,raw,tool && asTool(tool,background),signal);
+    const output = await runAction(name,raw,tool && asTool(tool,background),signal,emit);
     return resolve(name,output,background);
   }
 
@@ -199,6 +202,8 @@ export async function runOnlineTurn(agent, request) {
   const messages = conversation(systemPrompt,history,message,turn.previousTrial);
   const tools = agent.tools.describe();
   const scope = toolScope(tools,request);
+  const requiresReview=name=>agent.tools.get(name)?.requiresReview===true;
+  const reviewPending=()=>state.toolResults.some(t=>requiresReview(t.tool));
   const executed = new Set();
   const batchResults = new Map();
   let reply, stopped;
@@ -214,9 +219,23 @@ export async function runOnlineTurn(agent, request) {
         // operations need their own standalone instruction.
         request.context.chatMessage='';
       },
-      tools:[...tools.map(tool => turn.asTool(tool)),scope.catalog], schemas:scope.schemas,
+      tools:[...tools.map(tool => turn.asTool(tool)),scope.catalog], schemas:()=>reviewPending() ? [] : scope.schemas(),
       admit(calls) {
         if (!canRun() || !calls.length) return [];
+        // Once a study has run, the model can explain the evidence but
+        // further tool work requires another creator turn.
+        if (reviewPending()) {
+          stopped='开局模拟已结束，请核对结果后再继续。';
+          return [];
+        }
+        // A review must measure the untouched game, even if the provider
+        // batches a speculative edit *before* the study.
+        const review=calls.findIndex(c=>requiresReview(c.name));
+        if (review>=0) {
+          const creation=calls.slice(0,review).find(c=>newWork.has(c.name));
+          // A new work must exist before a study can bind to it.
+          calls=creation ? [creation,calls[review]] : [calls[review]];
+        }
         for (const {id} of calls) {
           if (executed.has(id)) {
             stopped = '已停止重复的操作，已完成的修改会保留。';
