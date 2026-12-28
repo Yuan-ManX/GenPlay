@@ -8,6 +8,8 @@ export const files = new Map([
 for (const id of [0, 1, 2, 3, 5, 6, 7, 10]) {
   files.set(`art/cover-${id}.webp`, `../web/src/art/cover-${id}.webp`);
 }
-for (const name of ['engine', 'platformer', 'racing', 'adventure', 'shooter', 'puzzle', 'snake', 'rhythm', 'maze']) {
+for (const name of ['engine', 'arcade', 'resonance', 'audio', 'platformer', 'racing', 'adventure', 'shooter', 'puzzle', 'snake', 'rhythm', 'maze']) {
   files.set(`games/${name}.js`, `../web/src/gameplay/${name}.js`);
 }
+
+files.set('games/arcadeMessages.js', '../web/src/i18n/arcadeMessages.js');

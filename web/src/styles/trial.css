@@ -93,7 +93,7 @@
 .play-coach div { flex: 1 1 350px; line-height: 1.6; }
 .play-coach strong { color: var(--accent-light); margin-right: 12px; }
 .play-coach p { margin: 3px 0 0; color: var(--text); }
-.play-coach button { color: #fff; border: 1px solid var(--accent-light); }
+.play-coach button:not(.btn-primary) { color: #fff; border: 1px solid var(--accent-light); }
 .play-coach button[aria-pressed=true] { background: #874017; }
 
 .echo-grid {
@@ -127,4 +127,24 @@
 @media (max-width: 800px) {
   .echo-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .echo-score { gap: 7px; }
+}
+
+.opening-replay .replay-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
+.opening-replay .replay-pair article:first-child {--lane:var(--text-dim)}
+.opening-replay .replay-pair article:nth-child(2) {--lane:var(--accent-light)}
+.opening-replay .trial-time button + button {margin-left:0}
+.opening-replay .gp-opening small {font:inherit;font-size:12px;letter-spacing:normal}
+.opening-replay .trial-actions {justify-content:flex-end}
+@media(max-width:560px){
+  .opening-replay .replay-pair {gap:7px}
+  .opening-replay h3 {font-size:12px;gap:3px;padding:8px;flex-direction:column;align-items:flex-start}
+  .opening-replay .trial-time button {padding:6px;font-size:12px;margin-left:0}
+}
+.opening-replay .replay-switch {margin:10px 0}
+.opening-replay .gp-opening small {color:var(--text-dim)}
+@media(max-width:560px){
+  .trial:has(.opening-replay) header small {display:none}
+  .trial:has(.opening-replay) header h2 {font-size:20px}
+  .opening-replay .round-picker button {font-size:12px;padding:7px 9px}
+  .opening-replay .round-picker:not(.replay-switch):has(button:only-child) {display:none}
 }

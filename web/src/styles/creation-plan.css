@@ -62,9 +62,33 @@
 .gp-rehearsal .game-preview { max-width:93dvh; margin:auto }
 @media(max-width:480px) {
   .gp-rehearsal { padding:10px }
-  .gp-rehearsal header { margin-bottom:8px }
+  .gp-rehearsal header { margin-bottom:8px; gap:5px }
+  .gp-rehearsal header div { order:1; width:100% }
+  .gp-rehearsal header div button { flex:auto }
+  .gp-rehearsal header button:not(.btn-primary) { padding:5px 7px; font-size:12px }
+  .gp-rehearsal footer button { font-size:12px; padding:8px }
+  .gp-rehearsal footer:has(.btn-primary) small { flex-basis:100% }
   .gp-rehearsal .preview-foot { padding:8px 11px; gap:6px }
-  .gp-rehearsal footer { position:sticky; bottom:-10px; padding:8px 0; margin:2px 0 -8px; background:var(--surface) }
+  .gp-rehearsal footer { justify-content:flex-end; gap:5px; margin-top:6px }
   .gp-rehearsal footer small { flex:1 1 72px }
   .gp-rehearsal-stats:not(:empty) { margin:6px 0 }
 }
+
+.gp-opening {
+  margin:10px 0; padding:10px 12px; border:1px solid var(--border-strong);
+  background:#100e0b42; border-radius:12px; font-size:13px; line-height:1.5; font-variant-numeric:tabular-nums;
+}
+.gp-opening > div { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px }
+.gp-opening b { color:var(--accent-light); font-weight:650 }
+.gp-opening small { display:block; color:var(--text-dim); margin:4px 0; font-size:12px }
+.gp-opening table { width:100%; border-collapse:collapse; margin-top:6px; font-size:12px; overflow-wrap:anywhere }
+.gp-opening :is(th,td) { text-align:right; padding:3px 0 3px 4px; border-top:1px solid #ffffff12; font-weight:450 }
+.gp-opening th:first-child { text-align:left; padding-left:0 }
+.gp-opening thead { color:var(--text-dim) }
+.gp-rehearsal header div { flex-wrap:wrap }
+.gp-rehearsal header div button { min-height:34px }
+.gp-opening .gp-replay-results {margin:8px 0;padding:8px 0;border-block:1px solid #ffffff19;font-size:12px}
+.gp-replay-results > div {display:flex;width:100%;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.gp-replay-results [data-result=faster] strong {color:#68e1bf}
+.gp-replay-results [data-result=worse] strong {color:#ffad9c}
+.gp-replay-results small {margin:0}
