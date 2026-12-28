@@ -17,6 +17,9 @@ const supported = new Set([...creates, 'forge_resonance','tweak_params','edit_co
   'describe_game','build_playable','compose_music','configure_physics','generate_tutorial',
   'apply_scenario','balance_game','configure_presentation','compare_feel']);
 const commands = new Map([
+  ['按实玩优化开局','recordedOpening'],['optimize from replays','recordedOpening'],
+  ['リプレイで序盤を調整','recordedOpening'],['리플레이로 초반 최적화','recordedOpening'],
+  ['optimizar con repeticiones','recordedOpening'],
   ['优化开局','opening'],['开局调优','opening'],['optimize opening','opening'],
   ['序盤を調整','opening'],['초반 최적화','opening'],['optimizar inicio','opening'],
   ['run plan','run'],['continue plan','run'],['next step','next'],['cancel plan','cancel'],['show plan','show'],
@@ -185,6 +188,28 @@ function snapshot(plan) {
   return copy;
 }
 
+// The model and local commands can both offer an editable draft. A study
+// never replaces unfinished work or gives a model permission to run a plan.
+export async function proposeOpening(agent,{sessionId,emit,signal},result) {
+  const {opening,gameId,sourceVersion}=result;
+  if (signal?.aborted || !opening?.choice) return {};
+  const active=agent.memory.getPlan(sessionId);
+  if (active && !['completed','cancelled'].includes(active.status)) return {error:'请先试玩或取消当前计划。'};
+  const game=await agent.gameService.getById(gameId);
+  if (!game || (game.updatedAt ?? null)!==sourceVersion) return {error:'计划或作品已更新，请核对后再试玩。'};
+  if (signal?.aborted) return {};
+  const {steps,error}=compileDesign(agent,{tweak_params:{[opening.param]:opening.choice.value},
+    play_test:{seed:opening.base.seed,duration:10}},game);
+  if (error) return {error};
+  const plan={id:randomUUID(),revision:randomUUID(),status:'ready',steps,opening};
+  bind(plan,game);
+  agent.planMemory.clear(sessionId);
+  agent.memory.setPlan(sessionId,plan);
+  const creationPlan=snapshot(plan);
+  emit?.({type:'creation_plan',plan:creationPlan});
+  return {creationPlan};
+}
+
 // Revalidate every step on resume. Only the server binds a plan to its target.
 export async function runCreationPlan(agent, request) {
   const {sessionId,context,signal,emit,message} = request;
@@ -193,7 +218,9 @@ export async function runCreationPlan(agent, request) {
   const explicit = previewPrefix.test(text);
   const edit = text.match(/^(?:把|将)?第\s*(\d+)\s*步(?:改为|改成|换成|[：:])\s*([\s\S]+)$/);
   const patch = request.planEdit;
-  const command = patch !== undefined ? 'patch' : commands.get(text.replace(/[。！!]$/,'').toLowerCase()) || (edit && 'edit');
+  const named=commands.get(text.replace(/[。！!]$/,'').toLowerCase());
+  const fromReplay=named==='recordedOpening' && typeof patch?.replayId==='string';
+  const command=patch!==undefined && !fromReplay ? 'patch' : named || (edit && 'edit');
   const parts = splitSteps(text.replace(previewPrefix,''));
   if (!request.planId && !command && !explicit && (parts.length < 2 || /[?？]|能否|怎么|如何|如果|是否/.test(text))) return null;
   let plan = agent.memory.getPlan(sessionId);
@@ -210,24 +237,18 @@ export async function runCreationPlan(agent, request) {
   if ((command==='patch' && !request.planId) || (request.planId && (!command || request.planId !== plan?.revision))) {
     return finish('旧计划已失效，请核对最新进度。');
   }
-  if (command==='opening') {
+  if (command==='opening' || command==='recordedOpening') {
     if (plan && !['completed','cancelled'].includes(plan.status)) return finish('请先试玩或取消当前计划。');
     plan=null;
     if (!focusGameId) return finish('请先选中作品。');
-    const result=await turn.call('study_opening',{gameId:focusGameId,seed:turn.previousTrial?.seed ?? 42});
+    const result=await turn.call('study_opening',{gameId:focusGameId,requireReplay:command==='recordedOpening',
+      seed:command==='recordedOpening' ? 42 : turn.previousTrial?.seed ?? 42});
     if (signal?.aborted) return finish('已停止。');
-    const {opening}=result;
-    if (!opening?.choice) return finish(result.error || result.summary);
-    const game=await agent.gameService.getById(focusGameId);
-    if (!game || (game.updatedAt ?? null)!==result.sourceVersion) return finish('计划或作品已更新，请核对后再试玩。');
-    const {steps,error}=compileDesign(agent,{tweak_params:{[opening.param]:opening.choice.value},
-      play_test:{seed:opening.base.seed,duration:10}},game);
-    if (error) return finish(error);
-    plan={id:randomUUID(),status:'ready',steps,opening};
-    bind(plan,game);
-    agent.planMemory.clear(sessionId);
-    checkpoint();
-    return finish(result.summary);
+    if (fromReplay && result.ok && result.replayId!==patch.replayId) return finish('录制已更新，请重新查看回放。');
+    const proposal=await proposeOpening(agent,request,result);
+    return agent.finishMessage({...turn.state,sessionId,message,turn,emit,signal,runtime,
+      reply:proposal.error || result.error || result.summary,intent:{name:'creation_plan',args:{}},
+      creationPlan:proposal.creationPlan});
   }
   if (!command) {
     if (!parts.length || parts.length > 12 || parts.some(p=>p.length>500)) {
@@ -277,10 +298,16 @@ export async function runCreationPlan(agent, request) {
         const {opening}=await projectPlan(agent,sessionId,request.planId,signal);
         if (signal?.aborted || !opening?.choice || opening.param!==patch.opening.param ||
             opening.choice.value!==patch.opening.value) return finish('计划或作品已更新，请核对后再试玩。');
-        const action={name:'tweak_params',params:{[opening.param]:opening.choice.value}};
+        // Absolute tuning follows difficulty presets. Merge into the last
+        // tuning step when possible so editing it won't silently be undone.
+        const last=plan.steps.at(-2).action;
+        const merge=last.name==='tweak_params';
+        const params={...(merge && last.params),[opening.param]:opening.choice.value};
+        const action={name:'tweak_params',params};
         const {problem}=designAction(agent,action,plan.steps.length-1);
         if (problem) return finish(problem);
-        plan.steps.splice(-1,0,{text:toolLabel(action.name),status:'pending',action});
+        if (merge) last.params=params;
+        else plan.steps.splice(-1,0,{text:toolLabel(action.name),status:'pending',action});
         plan.opening=opening;
         checkpoint();
         return finish('已将开局建议加入计划，尚未执行。');

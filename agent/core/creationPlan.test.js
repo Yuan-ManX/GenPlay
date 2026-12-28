@@ -401,3 +401,199 @@ test('the rehearsal and the final draft use the same branch rule and visual them
   assert.equal(branch.before.config.resonance.span,4);
   assert.equal(games.size,3);
 });
+
+test('an opening study proposes a reproducible tuning plan and waits for approval',async t=>{
+  const {send,service,games,writes}=studio(t);
+  const game=games.get('one');
+  Object.assign(game,{genre:'snake',config:structuredClone(getTemplate('snake').config)});
+  const original=structuredClone(game.config);
+  const {creationPlan:plan,toolTrace}=await send('Optimize opening',target);
+  assert.deepEqual(toolTrace,[{tool:'study_opening',ok:true}]);
+  assert.equal(plan.status,'ready');
+  const {choice,base,validation}=plan.opening;
+  assert.ok(choice.trial.median<base.median && choice.validation.median<validation.median);
+  assert.equal(plan.steps[0].action.params.snakeSpeed,choice.value);
+  const {game:draft,opening}=await service.rehearse({sessionId:'s',planId:plan.revision});
+  assert.equal(opening,undefined);
+  assert.deepEqual(draft.config,{...original,snake:{...original.snake,speed:choice.value}});
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(game.config,original);
+  const result=await send('执行计划',{planId:plan.revision});
+  assert.equal(result.creationPlan.status,'completed');
+  assert.deepEqual(games.get('one').config,draft.config);
+  assert.deepEqual(writes,['one']);
+});
+
+test('adopting a rehearsal suggestion checks the revision and proposal before appending a pending action',async t=>{
+  const {send,service,writes,games}=studio(t);
+  const {creationPlan}=await send('先规划创建一个贪吃蛇游戏，名叫「游蛇」');
+  const req={sessionId:'s',planId:creationPlan.revision};
+  const {opening}=await service.rehearse(req);
+  const adopt=value=>send('将开局建议加入计划',{...req,planEdit:{opening:{param:opening.param,value}}});
+  assert.equal((await adopt(1)).creationPlan.revision,req.planId);
+  const {creationPlan:plan}=await adopt(opening.choice.value);
+  assert.deepEqual(plan.opening,opening);
+  assert.equal(plan.steps.at(-2).action.params.snakeSpeed,opening.choice.value);
+  assert.equal(plan.steps.at(-1).action.name,'play_test');
+  assert.match((await adopt(opening.choice.value)).reply,/旧计划/);
+  assert.deepEqual(writes,[]);
+  const changed=await send('修改',{planId:plan.revision,planEdit:{index:1,params:{snakeSpeed:9}}});
+  assert.equal(changed.creationPlan.opening,undefined);
+  await send('执行计划',{planId:changed.creationPlan.revision});
+  assert.equal(games.get('game_2').config.snake.speed,9);
+});
+
+test('a model cannot follow an opening study with an unreviewed tuning action',async t=>{
+  const {send,agent,writes}=studio(t);
+  agent.provider.apiKey='stub';
+  let calls=0;
+  agent.provider.planTurn=async (messages,tools)=>{
+    if (++calls===1) return {fullText:'',calls:[
+      {id:'s',name:'study_opening',args:{}},{id:'t',name:'tweak_params',args:{speed:9}},
+    ]};
+    assert.deepEqual(tools,[]);
+    assert.equal(JSON.parse(messages.at(-1).content).opening.base.runs.length,3);
+    return {fullText:'',calls:[{id:'t2',name:'tweak_params',args:{speed:9}}]};
+  };
+  const result=await send('Compare time to first kill',target);
+  assert.equal(calls,2);
+  assert.equal(result.opening.genre,'shooter');
+  assert.match(result.reply,/核对结果/);
+  assert.deepEqual(writes,[]);
+});
+
+test('a model study and the local command share the same persisted, editable proposal',async t=>{
+  const {send,agent,writes,games,restart}=studio(t,true);
+  Object.assign(games.get('one'),{genre:'breakout',config:structuredClone(getTemplate('breakout').config)});
+  agent.provider.apiKey='stub';
+  let calls=0;
+  agent.provider.planTurn=async ()=>++calls===1
+    ? {fullText:'',calls:[{id:'s',name:'study_opening',args:{seed:42}}]}
+    : {fullText:'Measured the first brick.',calls:[]};
+  const result=await send('Study the first few seconds',target);
+  const plan=result.creationPlan;
+  assert.equal(plan.status,'ready');
+  assert.equal(plan.steps[0].action.params.ballSpeed,plan.opening.choice.value);
+  const restored=restart();
+  const current=await restored.send('查看计划');
+  assert.deepEqual(current.creationPlan,plan);
+  assert.deepEqual(writes,[]);
+  const draft=await restored.service.rehearse({sessionId:'s',planId:plan.revision});
+  assert.equal(draft.game.config.ball.speed,plan.opening.choice.value);
+  assert.deepEqual(writes,[]);
+});
+
+test('adopting an opening change edits the last tuning step without overriding it later',async t=>{
+  const {send,service,writes,games}=studio(t);
+  Object.assign(games.get('one'),{genre:'adventure',config:structuredClone(getTemplate('adventure').config)});
+  const {creationPlan}=await send('先规划把玩家速度调到 4.6',target);
+  const req={sessionId:'s',planId:creationPlan.revision};
+  const {opening}=await service.rehearse(req);
+  const result=await send('将开局建议加入计划',{...req,planEdit:{opening:{param:opening.param,value:opening.choice.value}}});
+  assert.equal(result.creationPlan.steps.length,2);
+  assert.equal(result.creationPlan.steps[0].action.params.speed,opening.choice.value);
+  assert.deepEqual(writes,[]);
+});
+
+async function recordOpening(studio,frames=120) {
+  const game=studio.games.get('one');
+  Object.assign(game,{genre:'breakout',config:structuredClone(getTemplate('breakout').config)});
+  const result=await studio.agent.runEditorTool('compare_feel',{
+    gameId:'one',seed:42,recording:{updatedAt:game.updatedAt,tape:Array(frames).fill(4)},
+  },'s');
+  assert.ok(result.replayId);
+  return result.replayId;
+}
+
+test('recorded outcomes change the winning setting and survive a studio restart',async t=>{
+  const original=studio(t,true);
+  await recordOpening(original);
+  original.service.memory.save();
+  const {agent,send,writes,service}=original.restart();
+  const events=[];
+  const result=await send('按实玩优化开局',{...target,onEvent:e=>events.push(e)});
+  const study=result.creationPlan.opening;
+  assert.equal(study.choice.value,4.4);
+  assert.equal(study.replay.rounds[0].base.first,50);
+  assert.equal(study.replay.rounds[0].next.first,45);
+  assert.equal(study.replay.regressions,0);
+  assert.equal(study.replay.excluded.value,5.2);
+  assert.equal(study.replay.excluded.rounds[0].next.frame,104);
+  assert.deepEqual([...new Set(events.filter(e=>e.type==='tool_progress').map(e=>e.stage))],
+    ['variants','replays','validation']);
+  const other=await agent.runEditorTool('study_opening',{gameId:'one'},'other');
+  assert.equal(other.opening.choice.value,5.2);
+  assert.equal(other.opening.replay,undefined);
+  const draft=await service.rehearse({sessionId:'s',planId:result.creationPlan.revision});
+  assert.equal(draft.game.config.ball.speed,4.4);
+  assert.deepEqual(writes,[]);
+});
+
+test('replay requests require a recording of the current game revision in this session',async t=>{
+  const s=studio(t);
+  await recordOpening(s);
+  const request=(gameId,sessionId)=>s.agent.runEditorTool('study_opening',{gameId,requireReplay:true},sessionId);
+  assert.equal((await request('two','s')).ok,false);
+  assert.equal((await request('one','other')).ok,false);
+  await s.db.update('one',{name:'New version'});
+  const result=await s.send('Optimize from replays',target);
+  assert.equal(result.creationPlan,undefined);
+  assert.match(result.reply,/录一局/);
+  await recordOpening(s);
+  s.service.reset('s');
+  assert.equal((await request('one','s')).ok,false);
+});
+
+test('online review takes priority over speculative edits and reports progress through the kernel',async t=>{
+  const s=studio(t);
+  await recordOpening(s);
+  const events=[];
+  s.agent.provider.apiKey='stub';
+  let calls=0;
+  s.agent.provider.planTurn=async (messages,tools)=>{
+    if (++calls===1) return {fullText:'',calls:[
+      {id:'before',name:'tweak_params',args:{ballSpeed:7}},
+      {id:'study',name:'study_opening',args:{requireReplay:true}},
+      {id:'after',name:'tweak_params',args:{ballSpeed:8}},
+    ]};
+    assert.equal(JSON.parse(messages.at(-1).content).opening.replay.gains,1);
+    assert.deepEqual(tools,[]);
+    return {fullText:'Review the replay.',calls:[]};
+  };
+  const result=await s.send('Check the first brick in my recording',{...target,onEvent:e=>events.push(e)});
+  assert.equal(result.reply,'Review the replay.');
+  assert.equal(result.creationPlan.opening.choice.value,4.4);
+  assert.ok(events.some(e=>e.type==='tool_progress' && e.stage==='replays'));
+  assert.deepEqual(s.writes,[]);
+});
+
+test('an older replay cannot draft a plan from a newer recording of the same game',async t=>{
+  const s=studio(t);
+  const earlier=await recordOpening(s,90);
+  const current=await recordOpening(s,120);
+  const review=replayId=>s.send('按实玩优化开局',{...target,planEdit:{replayId}});
+  assert.match((await review(earlier)).reply,/录制已更新/);
+  assert.equal(s.service.memory.getPlan('s'),null);
+  assert.equal((await review(current)).creationPlan.opening.choice.value,4.4);
+  assert.deepEqual(s.writes,[]);
+});
+
+test('one early loss vetoes gains in another recording and validation uses an unseen seed',async t=>{
+  const s=studio(t);
+  await recordOpening(s);
+  const game=s.games.get('one');
+  const {createLane}=await import('../../web/src/gameplay/trials.js');
+  const lane=createLane('breakout',game,1379);
+  const tape=[];
+  while (!lane.state.over && tape.length<120) { lane.step({launch:true}); tape.push(4); }
+  const recorded=await s.agent.runEditorTool('compare_feel',{gameId:'one',seed:1379,
+    recording:{updatedAt:game.updatedAt,tape,previous:[{seed:42,tape:Array(90).fill(4)}]}},'s');
+  assert.ok(recorded.replayId);
+  const result=await s.send('按实玩优化开局',target);
+  assert.equal(result.creationPlan,undefined);
+  assert.equal(result.opening.choice,null);
+  assert.equal(result.opening.reason,'replayLoss');
+  assert.deepEqual(result.opening.replay.rounds.map(r=>r.outcome),['faster','worse']);
+  assert.ok(![42,1379].includes(result.opening.validation.seed));
+  assert.deepEqual(s.writes,[]);
+});
