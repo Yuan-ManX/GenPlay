@@ -14,8 +14,9 @@ export const resonanceFields = {
 };
 export function validResonance(genre,rule) {
   const events=resonanceEvents[genre];
-  return !!events && Array.isArray(rule?.chain) && rule.chain.length>=1 && rule.chain.length<=4 &&
-    rule.chain.every(e=>typeof e==='string' && Object.hasOwn(events,e)) &&
+  const validChain=chain=>Array.isArray(chain) && chain.length>=1 && chain.length<=4 &&
+    chain.every(e=>typeof e==='string' && Object.hasOwn(events,e));
+  return !!events && validChain(rule?.chain) && (rule.returnChain===undefined || validChain(rule.returnChain)) &&
     Number.isInteger(rule.span) && rule.span>=1 && rule.span<=8 &&
     Object.entries(resonanceFields).every(([k,choices])=>typeof rule[k]==='string' && Object.hasOwn(choices,rule[k]));
 }
@@ -91,6 +92,10 @@ function newRelay(genre,config,id,previous) {
     fixed,level:1,chain:[],stats:{},clears:0,lit:[],last:-1000,fx:null,progress:0};
 }
 
+function activeChain(rule,restored) {
+  return restored && rule.returnChain ? rule.returnChain : rule.chain;
+}
+
 function applyGift(s,gift) {
   const r=s.relay;
   if(gift==='repair') {
@@ -101,7 +106,7 @@ function applyGift(s,gift) {
     if(r.genre==='adventure') s.cooldown=0;
     if(r.genre==='platformer') s.player.jumps=s.maxJumps;
     if(r.genre==='shooter') s.energy=100;
-  } else s.score+=25*r.rule.chain.length;
+  } else s.score+=25*activeChain(r.rule,r.restored).length;
 }
 
 function rememberCombo(r,chain,frames) {
@@ -121,7 +126,8 @@ export function relayEvent(s,event) {
   }
   if(!r.rule) return;
   // Match suffixes, including repeated prefixes such as jump, jump, gem.
-  const {chain,span,gift,cue}=r.rule;
+  const {span,gift,cue}=r.rule;
+  const chain=activeChain(r.rule,r.restored);
   r.progress=0;
   for(let n=Math.min(chain.length,r.chain.length);n>0;n--) {
     const tail=r.chain.slice(-n);
@@ -190,7 +196,7 @@ export function drawResonanceCue(c,motion,color,age) {
   c.restore();
 }
 
-function drawRelay(s,c,tr) {
+function drawRelay(s,c,tr,project) {
   const r=s.relay;
   if(!r || s.phase==='refit') return;
   if(s.over) {
@@ -199,7 +205,7 @@ function drawRelay(s,c,tr) {
     c.save();
     c.fillStyle='#071526ed'; c.fillRect(117,273,406,36);
     c.fillStyle=resonanceColors[next.color]; c.font='bold 14px system-ui'; c.textAlign='center'; c.textBaseline='middle';
-    c.fillText(tr('下一局规则')+' · '+next.chain.map(e=>tr(resonanceEvents[r.genre][e])).join(' › ')+' → '+
+    c.fillText(tr('下一局规则')+' · '+activeChain(next,r.memory.beacons.includes(1)).map(e=>tr(resonanceEvents[r.genre][e])).join(' › ')+' → '+
       tr(resonanceGifts[r.memory.beacons.includes(1)?next.returnGift:next.gift]),320,291,395);
     c.restore();
     return;
@@ -212,7 +218,8 @@ function drawRelay(s,c,tr) {
     c.fillText('✦',165,32);
   }
   if(r.rule) {
-    const {chain,motion}=r.rule;
+    const {motion}=r.rule;
+    const chain=activeChain(r.rule,r.restored);
     const names=chain.map(e=>tr(resonanceEvents[r.genre][e])).join(' › ');
     const prize=tr(resonanceGifts[r.restored?r.rule.returnGift:r.rule.gift]);
     const age=s.frame-r.last;
@@ -222,7 +229,7 @@ function drawRelay(s,c,tr) {
     c.fillText(age<65 ? '✦ '+tr(resonanceGifts[r.activeGift])+' ×'+r.clears : names+' → '+prize+' · '+r.rule.span+'s',320,64,257);
     if(r.progress) c.fillRect(185,74,270*r.progress/chain.length,2);
     if(r.fx && age>=0 && age<36 && !s.reducedMotion) {
-      c.translate(r.fx.x-(s.camX||0),r.fx.y);
+      c.translate(...(project?.(s,r.fx.x,r.fx.y,23) || [r.fx.x-(s.camX||0),r.fx.y]));
       drawResonanceCue(c,motion,color,age);
     }
   }
@@ -258,7 +265,7 @@ export function withResonance(genre,core) {
     },
     render(s,c,tr=v=>v) {
       core.render(s,c,tr);
-      drawRelay(s,c,tr);
+      drawRelay(s,c,tr,core.project);
     },
   };
 }

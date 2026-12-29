@@ -1,3 +1,4 @@
+import { companionGenres, withCompanion } from './companion.js';
 import weave from './weave.js';
 import shooter from './shooter.js';
 import adventure from './adventure.js';
@@ -74,7 +75,8 @@ const GENRE_ALIASES = {
   自走棋: 'auto_battler', 自动对战: 'auto_battler',
 };
 
-const DEFAULT = adventure;
+for (const genre of companionGenres) REGISTRY[genre]=withCompanion(genre,REGISTRY[genre]);
+const DEFAULT = REGISTRY.adventure;
 
 export const GENRE_LABELS = {
   weave: '织境',

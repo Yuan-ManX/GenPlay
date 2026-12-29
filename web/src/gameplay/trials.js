@@ -50,7 +50,10 @@ export function createLane(genre, variant, seed) {
     },
     now: () => frame * 1000 / 60,
   };
-  const state = engine.init({ width: 640, height: 400 }, variant.config);
+  // A rehearsal starts from exactly the stages lit in its first pass.
+  // Leave the id unset so playback never accesses the player's world.
+  const previous=variant.beacons?.length ? {relay:{genre,memory:{runs:1,beacons:variant.beacons,history:[]}}} : undefined;
+  const state = engine.init({ width: 640, height: 400 }, variant.config,undefined,previous);
   return {
     state,
     step(input) {
