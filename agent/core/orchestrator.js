@@ -1,3 +1,4 @@
+import { companionStates, isCompanion } from '../../web/src/gameplay/companion.js';
 import { validResonance } from '../../web/src/gameplay/resonance.js';
 import { LiveDirections } from './directions.js';
 import { creationRule } from '../../shared/campaignDesign.js';
@@ -6,7 +7,7 @@ import { greeting, studioGuide } from './studioGuide.js';
 import { asksForEcho, asksForPlayAdvice, asksForReview, extractTweakInline } from './planner.js';
 import { runtime, toolLabel } from '../../shared/genplay.js';
 import { createGenPlayTurn, runOnlineTurn } from './genplayRuntime.js';
-import { proposeOpening, runCreationPlan } from './creationPlan.js';
+import { proposeStudy, runCreationPlan } from './creationPlan.js';
 import { MemoryStore } from './memory.js';
 import { ArtifactMemory } from './artifactMemory.js';
 import { SelfReflector } from './reflector.js';
@@ -156,10 +157,16 @@ export class AgentOrchestrator {
     const e = cfg.enemy || {};
     const bits = [];
     bits.push(`genre=${game.genre || '?'}`);
+    if (isCompanion(cfg.companion)) {
+      const {palette,clips}=cfg.companion;
+      const timing=Object.keys(companionStates).map(state=>state+'='+clips[state].duration+'f');
+      bits.push('companion='+palette,...timing);
+    }
+    if (game.genre==='adventure' && Array.isArray(cfg.phaseRooms)) bits.push('phaseRooms='+cfg.phaseRooms.length);
     const rule=cfg.resonance;
     if (validResonance(game.genre,rule)) {
       bits.push('chain='+rule.chain.join('>')+'@'+rule.span+'s',
-        'gift='+rule.gift,'returnGift='+rule.returnGift,'cue='+[rule.color,rule.motion,rule.cue].join('/'));
+        'returnChain='+(rule.returnChain || rule.chain).join('>'),'gift='+rule.gift,'returnGift='+rule.returnGift,'cue='+[rule.color,rule.motion,rule.cue].join('/'));
     }
     if (typeof cfg.winCondition?.type==='string') bits.push('goal='+cfg.winCondition.type.slice(0,64));
     if (game.genre==='weave' && Array.isArray(cfg.weave?.rules)) {
@@ -295,10 +302,11 @@ export class AgentOrchestrator {
         summary: session.summary, currentGameId: focusGameId, availableGenres: ALL_GENRES,
         planStatus: this.planStatus(sessionId), game,
       });
-      const turn = await runOnlineTurn(this, { message, sessionId, context, emit, history, focusGameId, systemPrompt, signal });
-      const study=turn.toolResults.find(t=>t.tool==='study_opening' && t.result.ok)?.result;
-      if (study?.opening?.choice && study.gameId===turn.lastGameId && !signal?.aborted) {
-        const proposal=await proposeOpening(this,{sessionId,emit,signal},study);
+      const turn = await runOnlineTurn(this, { message, sessionId, context, emit, history, focusGameId,
+        focusVersion:game?.updatedAt,systemPrompt,signal });
+      const study=turn.toolResults.find(t=>this.tools.get(t.tool)?.requiresReview && t.result.ok)?.result;
+      if ((study?.opening?.choice || study?.branch || study?.motion || study?.roomDraft) && study.gameId===turn.lastGameId && !signal?.aborted) {
+        const proposal=await proposeStudy(this,{sessionId,emit,signal},study);
         if (proposal.error) turn.reply+='\n'+proposal.error;
         else turn.creationPlan=proposal.creationPlan;
       }
@@ -387,7 +395,7 @@ export class AgentOrchestrator {
     while (turn.canRun()) {
       const last = toolResults.at(-1);
       if (last) {
-        if (!last.result.ok || ['agent_explain','weave_world','forge_resonance','compare_feel','run_playbook','delete_game','publish_game','edit_config_field','play_test','study_opening','undo_redo','recall_memory','list_games'].includes(last.tool)) break;
+        if (!last.result.ok || ['agent_explain','weave_world','forge_resonance','compare_feel','run_playbook','delete_game','publish_game','edit_config_field','play_test','study_opening','study_branch','animate_companion','design_rooms','undo_redo','recall_memory','list_games'].includes(last.tool)) break;
         if (!this.isCompoundIntent(remaining,'') || this._allCompoundBucketsCovered(remaining,toolResults.map(t => t.tool))) break;
       }
       const pick = await this.provider.pickTool({
@@ -607,6 +615,10 @@ export class AgentOrchestrator {
           } catch (_) { /* snapshot failure should not block the tool */ }
         }
       }
+      if (this.tools.get(toolName)?.reviewEdit) {
+        toolContext.reviewedDesign=!!planTarget && context.reviewedDesign===true;
+        toolContext.expectedVersion=planTarget?.version;
+      }
       const raw = await this.tools.invoke(toolName, args, { ...toolContext, sessionId });
       if (!raw || typeof raw !== 'object') {
         return { ok: false, error: '创作操作没有返回有效结果。' };
@@ -635,13 +647,13 @@ export class AgentOrchestrator {
     if (toolName === 'dispatch_crew') return !!args.brief || !!args.genre || true;
     if (toolName === 'run_playbook') return !!(args.playbook && args.gameId);
     if (toolName === 'edit_game') return !!args.gameId;
-    if (['debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation'].includes(toolName)) return !!args.gameId;
+    if (['debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','study_branch','animate_companion','design_rooms','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation'].includes(toolName)) return !!args.gameId;
     if (['list_games','generate_config','help','creative_ideate','recall_memory'].includes(toolName)) return true;
     return !!args;
   }
 
   toolNeedsGameId(toolName) {
-    return ['edit_game','debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','run_playbook'].includes(toolName);
+    return ['edit_game','debug_game','run_game','publish_game','describe_game','tweak_params','apply_scenario','apply_style_theme','view_code','debug_with_diffs','procedural_level','generate_asset','generate_npc','configure_game_meta','rapid_iterate','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','study_branch','animate_companion','design_rooms','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','run_playbook'].includes(toolName);
   }
 
   /**
@@ -780,7 +792,7 @@ export class AgentOrchestrator {
 
   isSufficientResult(toolName, r) {
     if (!r.ok) return true;
-    if (['create_game','generate_game_template','publish_game','run_game','debug_game','creative_ideate','rapid_iterate','generate_npc','generate_asset','procedural_level','configure_game_meta','remix_game','dispatch_crew','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','recall_memory','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','explore_community','manage_community'].includes(toolName)) return true;
+    if (['create_game','generate_game_template','publish_game','run_game','debug_game','creative_ideate','rapid_iterate','generate_npc','generate_asset','procedural_level','configure_game_meta','remix_game','dispatch_crew','edit_config_field','edit_script','manage_npc','manage_asset','play_test','study_opening','study_branch','animate_companion','design_rooms','forge_resonance','compare_feel','ai_suggest','manage_achievements','manage_scenes','manage_leaderboard','translate_game','balance_game','manage_audio','generate_story','profile_game','lint_scripts','control_runtime','audit_accessibility','design_progression','checkpoint_state','analyze_fun_factor','generate_tutorial','undo_redo','compose_music','generate_dialogue_tree','build_playable','recall_memory','manage_vfx','manage_environment','configure_physics','manage_quests','manage_economy','configure_controls','configure_presentation','explore_community','manage_community'].includes(toolName)) return true;
     return false;
   }
 
@@ -845,7 +857,7 @@ export class AgentOrchestrator {
     // Read-only lookups should not fan out into mutating extras. A recall
     // query that mentions a theme keyword ("我们之前聊过的赛博朋克") must stay
     // a recall instead of also trying to restyle the current game.
-    if (['agent_explain','play_test','study_opening','undo_redo','edit_config_field'].includes(currentTool)) return [];
+    if (['agent_explain','play_test','study_opening','study_branch','animate_companion','design_rooms','undo_redo','edit_config_field'].includes(currentTool)) return [];
     if (currentTool === 'forge_resonance' || currentTool === 'weave_world' || currentTool === 'compare_feel' || currentTool === 'run_playbook' || currentTool === 'recall_memory' || currentTool === 'list_games' || currentTool === 'manage_community') return [];
     const buckets = this._intentBuckets();
     const out = [];
