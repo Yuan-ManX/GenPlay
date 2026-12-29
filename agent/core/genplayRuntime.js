@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { creationRule } from '../../shared/campaignDesign.js';
 import { catalogName, toolScope } from './toolScope.js';
 import { runAction, runSession } from './agentKernel.js';
@@ -18,6 +19,11 @@ const workflow = [
   'For next-run advice use compare_feel mode guide. Preserve the reported round, frame, action and outcome. A simulated move on the original is separate from results on the two variants. Never invent a move or choose a winner when the report has none.',
   'To turn recorded runs into 回声航路 use compare_feel mode echo. Open the existing score for a playable preview. Let the creator save from there. If no recording is available, explain how to record one.',
   'For edits, inspect the focused game as needed. Ask when the target is ambiguous. Never invent IDs.',
+  'When asked to evolve a rule from recorded play use study_branch. The first visit uses chain, already lit stages use returnChain. Only trials describe recorded inputs replayed in a new branch. A return is a rehearsal, never evidence of a human visit. Distinguish separate simulation results. Show a draft for confirmation.',
+  'If a draft returns correctable, retry that same tool once with corrected fields. Keep the original game and intent.',
+  'For 3D Phase Ruins use design_rooms with view.sky dusk, tide or frost. A view alone edits the current map. For guard balancing use tunePatrols on the current map. Report only measured changes and the prior failure frame.',
+  'Use design_rooms for playable adventure maps. The guide is an independent pointer run. A legal route can still lose to a guard. If a local correction succeeded, mention the exact tileFix in the draft. Do not apply drafts automatically.',
+  'For animated companions use animate_companion. To change one reaction, pass its event and clip. A proposal is not a saved game. Only play_test reports actual simulation triggers.',
   'Use study_opening for early pacing or time to first interaction. base and validation are simulated. Only replay contains outcomes of recorded controls. When asked about recorded play set requireReplay=true. Mention regressions, and do not claim that the creator played a proposed setting. Report both seeds and losses. Present a validated change for review only. If choice is null keep the original.',
   'Creation and gameplay edits automatically return engine checks. Inspect verification before responding. Report issues and limits. Use play_test for further experiments. A higher score alone does not prove improvement.',
   'In Weave checks, ruleHits counts events in the fixed-input run only. Distinguish untouched rules from defects. Cite firstFrame when explaining a trigger. returnTrial is a separate two-run simulation with no player save. Only report an unlock if unlocked includes the mark.',
@@ -26,20 +32,32 @@ const workflow = [
   'Editor actions are automatic. Never claim an operation succeeded without a successful tool result.',
 ].join('\n');
 
+function routeSummary(guide) {
+  if (!guide) return;
+  const {beats,...summary}=guide;
+  const last=beats?.at(-1);
+  if (last?.event==='loss') summary.defeat={room:last.room,frame:last.frame};
+  return summary;
+}
+
 // Keep large assets, exports and editor patches local. Feed observations back to GenPlay.
 function observation(result) {
   const { ok, summary, error, game, gameId, games, issues, diagnostics, diffs,
     suggestions, shareLink, score, duration, frames, hint, sections, description, concepts } = result;
+  const verification=result.verification?.guide
+    ? {...result.verification,guide:routeSummary(result.verification.guide)} : result.verification;
   const data = {
-    ok, error, summary, gameId: game?.id || gameId, name: game?.name, genre: game?.genre,
+    ok, error, summary, correctable:result.correctable, gameId: game?.id || gameId, name: game?.name, genre: game?.genre,
     games: games?.map?.(({ id, name, genre }) => ({ id, name, genre })),
-    opening:result.opening, issues, diagnostics, score, duration, seed:result.seed, frames, firstScoreFrame:result.firstScoreFrame, hint, outcome: result.outcome, shareLink, diffs, suggestions,
-    description, concepts, sections, config: game?.config, verification:result.verification,
+    guide:routeSummary(result.guide),tileFix:result.tileFix,patrol:result.patrol,
+    companion:result.companion, motion:result.motion && {palette:result.motion.palette,states:Object.keys(result.motion.clips)},
+    branch:result.branch, opening:result.opening, issues, diagnostics, score, duration, seed:result.seed, frames, firstScoreFrame:result.firstScoreFrame, hint, outcome: result.outcome, shareLink, diffs, suggestions,
+    description, concepts, sections, config: game?.config, verification,
   };
   const full = JSON.stringify(data);
   if (full.length <= 6000) return full;
   // Never split JSON tokens or send arbitrary partial project data.
-  return JSON.stringify({ ok, gameId:data.gameId, genre:data.genre, truncated:true, verification:result.verification,
+  return JSON.stringify({ ok, gameId:data.gameId, genre:data.genre, truncated:true, verification, guide:data.guide, patrol:data.patrol,
     summary:String(summary || '').slice(0,1500), error:String(error || '').slice(0,600),
     issues:issues?.slice?.(0,4)?.map?.(v => String(v).slice(0,180)),
     configKeys:Object.keys(game?.config || {}).slice(0,16).map(k => k.slice(0,50)),
@@ -78,17 +96,19 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
     return args;
   }
 
-  async function execute(name,args,background,problem,actionSignal,update) {
+  async function execute(name,args,background,problem,actionSignal,update,correction) {
     const start = performance.now();
     if (!background) state.attempts++;
     emit?.({ type:'tool_start', tool:name, args });
     let result;
     if (problem) {
-      result = {ok:false,error:problem};
+      result = {ok:false,error:problem,...(agent.tools.get(name)?.requiresReview && {correctable:true})};
     } else {
       if (!background && state.intent.name === 'chat') state.intent = { name, tool:name, args };
       let before;
-      const toolContext=['study_opening','play_test','compare_feel'].includes(name) ? {...context,
+      const simulating=agent.tools.get(name)?.requiresReview || ['play_test','compare_feel'].includes(name);
+      const toolContext=simulating ? {...context,
+        ...(correction && {planTarget:{id:args.gameId,version:correction.version},reviewedDesign:false}),
         signal:actionSignal,onProgress:progress=>update?.({content:[],details:{progress}})} : context;
       result = await agent.runTool(name,args,toolContext,sessionId,snapshot => { before = snapshot; });
       if (name === 'play_test' || name === 'run_game') await evidence.tested(args,result,signal,!background && name === 'play_test',context?.planTarget);
@@ -114,10 +134,10 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
     return {content:[],details:{index:state.toolResults.length - 1},isError:!result.ok};
   }
 
-  function asTool({name,description,parameters},background = false) {
+  function asTool({name,description,parameters},background = false,correctionFor) {
     return {name,description,parameters,label:toolLabel(name),
       prepareArguments:raw => prepare(name,raw),
-      execute:(_id,args,actionSignal,update) => execute(name,args,background,null,actionSignal,update),
+      execute:(id,args,actionSignal,update) => execute(name,args,background,null,actionSignal,update,correctionFor?.(id)),
     };
   }
 
@@ -176,7 +196,7 @@ function studioContext(messages,agent,turn) {
   if (attempts && view[0]?.role==='system') {
     const focus={gameId:lastGameId,remainingActions:agent.maxSteps-attempts,
       game:current ? agent._gameStateDigest(current) : undefined,
-      playtest:check && {seed:check.seed,duration:check.duration,summary:check.summary}};
+      playtest:check && {seed:check.seed,duration:check.duration,summary:check.summary,route:routeSummary(check.guide)}};
     view[0]={...view[0],content:view[0].content+'\n[Current studio state, supersedes earlier focus] '+JSON.stringify(focus)};
   }
   let room=12000;
@@ -200,12 +220,23 @@ export async function runOnlineTurn(agent, request) {
   const turn = createGenPlayTurn(agent,request);
   const { state } = turn;
   const messages = conversation(systemPrompt,history,message,turn.previousTrial);
+  // Give the planner only the playable choices for the selected revision.
+  // Frame data and recordings stay out of the catalog.
+  if (request.focusVersion && /录制|实玩|回放|replay|recorded|リプレイ|리플레이|repetici/i.test(message)) {
+    const group=agent.memory.getReplay?.(request.sessionId,request.focusGameId,request.focusVersion);
+    if (group?.branches?.length) {
+      const options=group.branches.map(({rule},i)=>({option:i+1,chain:rule.chain,returnChain:rule.returnChain,
+        gift:rule.gift,returnGift:rule.returnGift}));
+      messages[0].content+='\n[Available study_branch options for current game] '+JSON.stringify(options);
+    }
+  }
   const tools = agent.tools.describe();
   const scope = toolScope(tools,request);
   const requiresReview=name=>agent.tools.get(name)?.requiresReview===true;
-  const reviewPending=()=>state.toolResults.some(t=>requiresReview(t.tool));
+  const reviewPending=()=>state.toolResults.some(t=>requiresReview(t.tool) && !t.result.correctable);
   const executed = new Set();
   const batchResults = new Map();
+  let correction;
   let reply, stopped;
   const canRun = () => !stopped && turn.canRun();
   const directions=agent.directions.open({sessionId:request.sessionId,emit,signal,canRun});
@@ -219,20 +250,21 @@ export async function runOnlineTurn(agent, request) {
         // operations need their own standalone instruction.
         request.context.chatMessage='';
       },
-      tools:[...tools.map(tool => turn.asTool(tool)),scope.catalog], schemas:()=>reviewPending() ? [] : scope.schemas(),
+      tools:[...tools.map(tool=>turn.asTool(tool,false,id=>id===correction?.id ? correction : null)),scope.catalog],
+      schemas:scope.schemas,requiresReview,
       admit(calls) {
         if (!canRun() || !calls.length) return [];
         // Once a study has run, the model can explain the evidence but
         // further tool work requires another creator turn.
         if (reviewPending()) {
-          stopped='开局模拟已结束，请核对结果后再继续。';
+          stopped='试演已结束，请核对结果后再继续。';
           return [];
         }
         // A review must measure the untouched game, even if the provider
         // batches a speculative edit *before* the study.
         const review=calls.findIndex(c=>requiresReview(c.name));
         if (review>=0) {
-          const creation=calls.slice(0,review).find(c=>newWork.has(c.name));
+          const creation=calls[review].name!=='study_branch' && calls.slice(0,review).find(c=>newWork.has(c.name));
           // A new work must exist before a study can bind to it.
           calls=creation ? [creation,calls[review]] : [calls[review]];
         }
@@ -259,6 +291,17 @@ export async function runOnlineTurn(agent, request) {
         }
         const result = await turn.resolve(name,output);
         batchResults.set(id,result);
+        if (id===correction?.id && result.ok) result.tileFix=correction.tileFix;
+        if (result.correctable && requiresReview(name)) {
+          const fix=result.correction;
+          delete result.correction;
+          if (!correction && fix && agent.tools.get(name)?.reviewEdit && !directions?.pending()) {
+            const retry={id:randomUUID(),name,args:fix.args};
+            correction={id:retry.id,tileFix:result.tileFix,version:fix.version};
+            return {correctable:true,retry};
+          }
+          return {correctable:true};
+        }
         if (!result.ok && newWork.has(name)) stopped = '未能创建新作品，后续操作已停止。';
       },
       async finishTurn(results) {
