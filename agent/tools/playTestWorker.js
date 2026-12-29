@@ -1,3 +1,4 @@
+import { runRooms } from '../../web/src/gameplay/roomRun.js';
 import { probeResonance } from '../core/resonanceProbe.js';
 import { rehearseWorld } from '../core/worldDirector.js';
 import { probeVoyage } from '../core/probeVoyage.js';
@@ -47,7 +48,7 @@ while (frame < Math.round(duration * 60)) {
   frame++;
   const dir = directions[Math.floor((frame - 1) / 24) % 4];
   const input = { [dir]: true };
-  for (const key of ['shoot', 'attack', 'jump', 'confirm', 'next', 'start']) {
+  for (const key of ['shoot', 'launch', 'attack', 'jump', 'confirm', 'next', 'start']) {
     if (actions.has(key)) input[key] = key === 'shoot' || frame % 30 === 1;
   }
   // Dashing needs a release between presses. Holding shoot only fires once.
@@ -95,7 +96,9 @@ if (genre === 'weave' && config.voyage?.length) {
 const testMemory = genre === 'weave' && outcome !== 'invalid' &&
   state.chapters.some(c=>c.spec.rules.some(r=>r.remember || r.requires));
 parentPort.postMessage({
-  ...(state.relay?.rule ? {resonance:{...probeResonance(genre,config,seed),chain:state.relay.rule.chain,hits:state.relay.clears,stages:state.relay.lit}} : {}),
+  ...(state.phaseRooms ? {guide:runRooms(config)} : {}),
+  ...(state.companion ? {companion:{counts:state.companion.counts,first:state.companion.first}} : {}),
+  ...(state.relay?.rule ? {resonance:{...probeResonance(genre,config,seed),chain:state.relay.rule.chain,returnChain:state.relay.rule.returnChain,hits:state.relay.clears,stages:state.relay.lit}} : {}),
   ...(testMemory ? {returnTrial:rehearseWorld(config)} : {}),
   ...(rules.size ? {ruleHits:[...rules.values()]} : {}),
   ...(voyage.length ? { voyage } : {}),

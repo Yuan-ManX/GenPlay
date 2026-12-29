@@ -22,7 +22,7 @@ export function proceduralLevelTool(services = {}) {
   const { provider, gameService } = services;
   return {
     name: 'procedural_level',
-    description: 'Generate procedural levels, dungeons, maps, paths, layouts for any supported genre. Returns structured data consumable by game config.',
+    description: 'Draft editor data for other genres. Use design_rooms for playable adventure maps.',
     parameters: {
       type: 'object',
       properties: {
@@ -67,7 +67,7 @@ export function proceduralLevelTool(services = {}) {
 
       const actions = [{
         type: 'studio:patch-config',
-        payload: { gameId, after: { levels, proceduralSeed: seed }, changes: [`关卡生成: ${resolvedType} x${n}`] },
+        gameId, payload: { patch: { levels, proceduralSeed: levels[0].seed }, changes: [`关卡生成: ${resolvedType} x${n}`] },
       }];
       return {
         ok: true,

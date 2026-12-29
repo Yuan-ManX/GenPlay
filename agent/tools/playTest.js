@@ -4,7 +4,7 @@ import { Worker } from 'node:worker_threads';
 export function simulate(workerData, signal, onProgress) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const worker = new Worker(new URL(workerData.compare ? './trialWorker.js' : './playTestWorker.js', import.meta.url), {
+    const worker = new Worker(new URL(workerData.roomCheck ? './roomWorker.js' : workerData.compare ? './trialWorker.js' : './playTestWorker.js', import.meta.url), {
       workerData, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 64 },
     });
     const timer = setTimeout(() => {

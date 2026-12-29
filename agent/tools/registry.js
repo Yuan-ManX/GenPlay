@@ -41,6 +41,9 @@ import { manageAssetTool } from './manageAsset.js';
 import { weaveWorldTool } from './weaveWorld.js';
 import { forgeResonanceTool } from './forgeResonance.js';
 import { compareFeelTool } from './compareFeel.js';
+import { designRoomsTool } from './designRooms.js';
+import { animateCompanionTool } from './animateCompanion.js';
+import { studyBranchTool } from './studyBranch.js';
 import { studyOpeningTool } from './studyOpening.js';
 import { playTestTool } from './playTest.js';
 import { aiSuggestTool } from './aiSuggest.js';
@@ -130,6 +133,9 @@ export class ToolRegistry {
     this.register(editScriptTool(this.services));
     this.register(manageNpcTool(this.services));
     this.register(manageAssetTool(this.services));
+    this.register(designRoomsTool(this.services));
+    this.register(animateCompanionTool(this.services));
+    this.register(studyBranchTool(this.services));
     this.register(studyOpeningTool(this.services));
     this.register(playTestTool(this.services));
     this.register(weaveWorldTool(this.services));
@@ -212,7 +218,7 @@ export class ToolRegistry {
 
   describe() {
     return Array.from(this.tools.values()).map((t) => ({
-      name: t.name, description: t.description, parameters: t.parameters,
+      name: t.name, description: t.description, parameters: t.providerParameters ?? t.parameters,
     }));
   }
 
