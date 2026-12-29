@@ -128,6 +128,7 @@ export async function buildPlayableHtml(game) {
   let audioSrc;
   let progressSrc;
   let art = '';
+  const animated = !!game.config?.companion;
   try {
     [engineSrc, helperSrc, audioSrc, progressSrc] = await Promise.all([
       readFile(path.join(GAMEPLAY_DIR, moduleFile), 'utf8'),
@@ -139,6 +140,12 @@ export async function buildPlayableHtml(game) {
       for (const helper of ['arcade','resonance']) {
         art += toScriptScope(await readFile(path.join(GAMEPLAY_DIR, helper+'.js'), 'utf8'), helper)+'\n';
       }
+    }
+    if (genre==='adventure') {
+      for (const file of ['phaseGrid','diorama']) art+=toScriptScope(await readFile(path.join(GAMEPLAY_DIR,file+'.js'),'utf8'),file)+'\n';
+    }
+    if (animated) {
+      art += toScriptScope(await readFile(path.join(GAMEPLAY_DIR,'companion.js'),'utf8'),'companion')+'\n';
     }
   } catch (err) {
     return { ok: false, error: '无法读取玩法资源。' };
@@ -153,7 +160,8 @@ export async function buildPlayableHtml(game) {
   const palette = readPalette(game.theme);
   const title = String(game.name || 'GenPlay 游戏');
   const label = GENRE_LABELS[genre] || genre;
-  const hint = extractHint(engineSrc);
+  const hint = genre==='adventure' && game.config?.phaseRooms
+    ? '方向键移动 · 空格冲刺 · 踩换相台切换门 · H 显示路线' : extractHint(engineSrc);
 
   const payload = {
     id: game.id,
@@ -322,6 +330,7 @@ ${engine}
 (function () {
   var GAME = ${SAFE_JSON(payload)};
   var engine = ${engineName};
+  ${animated ? 'if (companionGenres.includes(GAME.genre)) engine = withCompanion(GAME.genre,engine);' : ''}
   var surface = document.getElementById('gp-canvas');
   var ctx = surface.getContext('2d');
   var canvas = setupPlayfield(surface,engine);
@@ -363,7 +372,7 @@ ${engine}
   var touchHint = {
     platformer:'按住方向键移动，连按两次跳跃。落在旗点可从那里重试。',
     shooter:'拖动飞行，擦弹蓄能。点脉冲清屏，击破母舰后点选改装。',
-    adventure:'拖动移动，点冲刺穿越守卫。集齐水晶后进入传送门。'
+    adventure:GAME.config.phaseRooms ? '拖动移动，踩换相台切换门，点 ? 查看路线。' : '拖动移动，点冲刺穿越守卫。集齐水晶后进入传送门。'
   };
   hintEl.textContent = (matchMedia('(pointer: coarse)').matches && touchHint[GAME.genre]) || GAME.hint || '';
 
@@ -581,7 +590,7 @@ ${engine}
   bindGamePointer(surface,engine,function (x,y,right,dragging) {
     if (!engine.onPointer || !state || paused || over) return;
     if (!dragging) AUDIO.unlock();
-    engine.onPointer(state,x,y,right,dragging);
+    (engine.onScreenPointer ?? engine.onPointer).call(engine,state,x,y,right,dragging);
   });
 
   document.getElementById('gp-restart').addEventListener('click', reset);

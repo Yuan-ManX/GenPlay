@@ -73,15 +73,15 @@ export function compareFeelTool({ gameService, memory }) {
         const { advice } = report;
         const guide = advice.text + '\n' + (advice.move ? '一招之差 · 原版试演　' : '') + advice.next;
         const summary = recap + '\n' + guide;
-        const replayId=openingEvidence && sessionId && memory?.rememberOpening ? randomUUID() : undefined;
+        const replayId=(openingEvidence || report.branches.length) && sessionId && memory?.rememberReplay ? randomUUID() : undefined;
         if (sessionId) {
-          if (replayId) openingEvidence.id=replayId;
-          memory?.rememberOpening?.(sessionId,gameId,recording.updatedAt,openingEvidence);
+          if (openingEvidence && replayId) openingEvidence.id=replayId;
+          memory?.rememberReplay?.(sessionId,gameId,recording.updatedAt,openingEvidence,report.branches,replayId);
           recent.delete(cacheKey);
           recent.set(cacheKey, { sessionId, updatedAt:game.updatedAt, summary, guide, echo:structuredClone(report.echo) });
           if (recent.size > 64) recent.delete(recent.keys().next().value);
         }
-        return { ok:true, gameId, readOnly:true, summary, ...report, replayId };
+        return { ok:true, gameId, readOnly:true, summary, ...report, replayId,canStudyOpening:!!openingEvidence };
       }
       return {
         ok: true, gameId, results, divergence, readOnly: true,
