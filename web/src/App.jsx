@@ -183,11 +183,11 @@ export default function App() {
             </main>
           )}
           {trial && <TrialStudio request={trial} sessionId={sessionId} onSession={setSessionId}
-            onStudy={busy ? null : (gameId,display,replayId)=>{
+            onStudy={busy ? null : (gameId,display,replayId,option)=>{
               setTrial(null);
               setSelectedGameId(gameId);
               setLayout(narrow ? 'chat' : 'split');
-              events.emit('chat:send',{message:'按实玩优化开局 game#'+gameId,display,planEdit:{replayId}});
+              events.emit('chat:send',{message:(option?'从实玩生成分支':'按实玩优化开局')+' game#'+gameId,display,planEdit:{replayId,option}});
             }}
             onOpen={gameId => { setTrial(null); events.emit('studio:select-game',{gameId}); }}
             onClose={() => setTrial(null)} onSaved={refreshGames} />}

@@ -1,3 +1,5 @@
+import { roomsSchema, roomRequest, viewSchema } from './phaseRooms.js';
+import { companionSchema, motionRequest } from './companion.js';
 import { extraTuning } from './opening.js';
 import { resonanceSchema } from './campaignDesign.js';
 // The workbench and the planner use the same editable subset of the studio tools.
@@ -32,14 +34,17 @@ export const designActions = {
   apply_style_theme:record({theme:choice(['retro_pixel','cyberpunk','sakura','arcade','sunset','ocean','forest'])},['theme']),
   tweak_params:record({...extraTuning,speed,hp:integer(1,10000),enemySpeed:speed,enemyHp:integer(1,10000),
     difficulty:choice(['easy','normal','hard','hell'])}),
+  design_rooms:record({rooms:roomsSchema,view:viewSchema},['rooms']),
+  animate_companion:record({spec:companionSchema},['spec']),
   compose_music:record({mood:choice(['calm','intense','boss','menu','victory']),bars:integer(1,16),seed},['mood']),
   play_test:record({duration:integer(1,30),seed}),
 };
 
 export const designSchema = record(designActions);
+export const briefSchema = record({...designActions,animate_companion:motionRequest,design_rooms:roomRequest});
 
 // Only a complete, unstarted design can be reproduced in a private playfield.
-const previewActions=new Set(['create_game','weave_world','forge_resonance','apply_style_theme','tweak_params','play_test']);
+const previewActions=new Set(['create_game','weave_world','forge_resonance','apply_style_theme','tweak_params','design_rooms','animate_companion','play_test']);
 export function canRehearse(plan) {
   return plan?.status==='ready' && plan.steps.length>1 &&
     plan.steps.at(-1).action?.name==='play_test' &&
