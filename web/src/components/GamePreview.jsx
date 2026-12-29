@@ -23,11 +23,11 @@ import events from '../services/events.js';
  * Round 6 adds an immersive runtime: procedural soundtrack + SFX, touch pad,
  * gamepad input, achievement unlocks and a persistent best score.
  */
-export default function GamePreview({ game, suspended = false, studio, onChapter }) {
+export default function GamePreview({ game, suspended = false, studio, onChapter, roomStart }) {
   const tr = useI18n();
   const [draft, setDraft] = useState(null);
   const dialog = useRef(null);
-  if (!studio) return <PreviewSession game={game} suspended={suspended} onChapter={onChapter} />;
+  if (!studio) return <PreviewSession roomStart={roomStart} game={game} suspended={suspended} onChapter={onChapter} />;
   return <>
     <PreviewSession game={game} suspended={suspended || !!draft} studio={studio}
       onTry={(config, startChapter, dashInterval, genre='weave') => {
@@ -78,7 +78,7 @@ function TouchPad({genre, engine, enabled, controller}) {
   </div>;
 }
 
-function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
+function PreviewSession({ game, suspended, studio, onTry, onChapter, roomStart }) {
   const tr = useI18n();
   const language = useRef(tr);
   language.current = tr;
@@ -173,7 +173,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
 
     let journeyRecorder, previous, assisted;
     setSailing(null);
-    let lane;
+    let lane,waitingForInput;
     const reset = (fresh=false) => {
       if (fresh===true) previous=undefined;
       pausedRef.current = false;
@@ -185,18 +185,26 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       if (!game?.id && Number.isInteger(game?.trialSeed) && supportsTrial(genre)) {
         lane=createLane(genre,game,game.trialSeed);
       }
-      const s = lane?.state ?? engine.init(field, game?.config || {}, game?.id, previous, game?.startChapter);
+      // A handoff is private. Preserve the exact game state, clear
+      // the guide's pointer destination, and wait for the player's first input.
+      waitingForInput=!!roomStart && !game?.id && genre==='adventure' && !lane;
+      const s = waitingForInput ? structuredClone(roomStart)
+        : lane?.state ?? engine.init(field, game?.config || {}, game?.id, previous, game?.startChapter);
+      if (waitingForInput) {
+        s.target=null; s.sound=null; s.note=null;
+        canvas.focus({preventScroll:true});
+      }
       previous = stateRef.current = s;
       if (composing) setRelay(s.relay ? {...s.relay} : null);
       setChapter(genre === 'weave' && s.chapters?.length > 1 ? { title:s.title, index:s.chapter } : null);
       keysDown.clear(); touchHeld.clear(); touchTaps.clear();
       overRef.current = false;
-      setScore(0);
+      setScore(s.score ?? 0);
       setOver(false);
       setStatus('running');
       setToasts([]);
       buildFx();
-      prevScoreRef.current = 0;
+      prevScoreRef.current = s.score ?? 0;
       if (track) audio.playTrack(track, { loop: true });
       audio.playSfx('onButton');
     };
@@ -259,6 +267,10 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
           for (const action of touchHeld) input[action] = true;
           for (const action of touchTaps) input[action] = true;
           touchTaps.clear();
+          if (waitingForInput) {
+            if (!s.target && !s.trigger && !Object.keys(input).length) { acc=0; break; }
+            waitingForInput=false;
+          }
           // Apply invincibility: suppress damage by clearing enemy collisions.
           if (s.player && (invincibleRef.current || s.player.invincible)) s.player.invincible = invincibleRef.current;
           // God mode: grant max score and one-hit kills.
@@ -391,7 +403,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       }
       if (engine.onPointer && stateRef.current) {
         if (journeyRecorder?.tap(stateRef.current, x, y)) setJourney(journeyRecorder.snapshot());
-        engine.onPointer(stateRef.current, x, y, right, dragging);
+        (engine.onScreenPointer ?? engine.onPointer).call(engine,stateRef.current,x,y,right,dragging);
       }
     });
 
@@ -480,7 +492,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       events.off('runtime:save-checkpoint', onSaveCheckpoint);
       events.off('runtime:load-checkpoint', onLoadCheckpoint);
     };
-  }, [composing, genre, game?.id, game?.trialSeed, JSON.stringify(game?.config), JSON.stringify(game?.vfx), JSON.stringify(game?.environment), JSON.stringify(game?.audio?.composed), JSON.stringify(game?.meta?.achievements)]);
+  }, [composing, genre, game?.id, roomStart, game?.trialSeed, JSON.stringify(game?.config), JSON.stringify(game?.vfx), JSON.stringify(game?.environment), JSON.stringify(game?.audio?.composed), JSON.stringify(game?.meta?.achievements)]);
 
   const palette=game?.theme?.palette;
   const handleRestart = () => resetRef.current?.();
@@ -526,7 +538,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter }) {
       <div className="preview-foot">
         <span>{tr("得分")} <b>{score}</b></span>
         {best > 0 && <span className="preview-best">{tr("最佳")} <b>{best}</b></span>}
-        <span className="preview-controls">{tr(engine.hint)}</span>
+        <span className="preview-controls">{tr(genre==='adventure' && game?.config?.phaseRooms ? '踩换相台切换门 · H 或 ? 查看路线' : engine.hint)}</span>
         <button className="btn-ghost btn-sm" onClick={toggleMute} title={tr("切换声音")}>
           {muted ? tr("静音") : tr("声音")}
         </button>

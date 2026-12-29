@@ -1,3 +1,7 @@
+import { CameraControls } from './RoomCinema.jsx';
+import { RoomEditor, RoomSummary } from './RoomEditor.jsx';
+import { roomSetProblem } from '../../../shared/phaseRooms.js';
+import { MotionEditor, MotionSummary } from './MotionEditor.jsx';
 import { RuleControls, RuleSummary } from './RuleControls.jsx';
 import { DesignTrial } from './RouteReport.jsx';
 import { resonanceEvents, resonanceSeed } from '../gameplay/resonance.js';
@@ -89,7 +93,16 @@ export default function DesignFields({action,editing,save,cancel,canTry,gameId,s
     if (!editing) startEdit();
     setValues(fork ? updated : {...values,resonance:updated});
   }
-  const fields=<>
+  const invalid=action.name==='design_rooms' && editing && !!roomSetProblem(values.rooms);
+  const fields=action.name==='design_rooms' ? (
+    editing ? <>
+      <RoomEditor rooms={values.rooms} onChange={rooms=>setValues({...values,rooms})}/>
+      <CameraControls view={values.view} onChange={view=>setValues({...values,view})}/>
+    </> : <RoomSummary rooms={values.rooms} view={values.view}/>
+  ) : action.name==='animate_companion' ? (
+    editing ? <MotionEditor spec={values.spec} genre={action.genre} onChange={spec=>setValues({spec})}/>
+      : <MotionSummary spec={values.spec}/>
+  ) : <>
     {!fork && <Fields schema={schema} values={values} change={editing ? setValues : undefined}/>}
     {rule && <>
       {editing ? <div className="gp-rule-editor relay-panel">
@@ -102,10 +115,10 @@ export default function DesignFields({action,editing,save,cancel,canTry,gameId,s
       <button type="button" onClick={()=>patch(resonanceSeed(genre))}>＋ {tr('动作连锁')}</button>}
   </>;
   if (!editing) return <div className="gp-design">{fields}</div>;
-  return <form className="gp-design" onSubmit={e=>{e.preventDefault();save(values);}}>
+  return <form className="gp-design" onSubmit={e=>{e.preventDefault();if(!invalid) save(values);}}>
     {fields}
     <div className="gp-design-buttons">
-      <button className="gp-plan-go" type="submit">{tr('更新')}</button>
+      <button className="gp-plan-go" type="submit" disabled={!!invalid}>{tr('更新')}</button>
       <button type="button" onClick={()=>{setValues(action.params);cancel();}}>{tr('返回')}</button>
     </div>
   </form>;
