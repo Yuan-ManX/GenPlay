@@ -65,19 +65,25 @@ export class MemoryStore {
 
   // Only derived per-round outcomes survive a restart. Scope them to
   // one session and one saved game revision, bounded to six recent games.
-  rememberOpening(sessionId,gameId,version,evidence) {
+  rememberReplay(sessionId,gameId,version,evidence,branches,id) {
     if (!sessionId || !version) return;
     const session=this._ensureSession(sessionId);
     const previous=(session.openingStudies || []).filter(item=>item.gameId!==gameId);
-    if (evidence) previous.unshift({gameId,version,evidence:structuredClone(evidence)});
+    if (id) previous.unshift({gameId,version,id,evidence:structuredClone(evidence),branches:structuredClone(branches)});
     session.openingStudies=previous.slice(0,6);
     session.updatedAt=Date.now();
     this._scheduleSave();
   }
 
-  getOpening(sessionId,gameId,version) {
+  getReplay(sessionId,gameId,version) {
     const rows=this.sessions.get(sessionId)?.openingStudies || [];
-    return structuredClone(rows.find(item=>item.gameId===gameId && item.version===version)?.evidence);
+    const row=rows.find(item=>item.gameId===gameId && item.version===version);
+    // Earlier sessions kept the group id inside the opening measurements.
+    return row && structuredClone({...row,id:row.id ?? row.evidence?.id});
+  }
+
+  getOpening(sessionId,gameId,version) {
+    return this.getReplay(sessionId,gameId,version)?.evidence;
   }
 
   getPlan(sessionId) {
