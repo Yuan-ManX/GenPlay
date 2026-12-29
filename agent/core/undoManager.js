@@ -127,7 +127,7 @@ export class UndoManager {
  */
 export const MODIFYING_TOOLS = new Set([
   'create_game', 'save_game', 'edit_game', 'edit_config_field', 'edit_script',
-  'tweak_params', 'apply_style_theme', 'apply_scenario',
+  'design_rooms', 'animate_companion', 'tweak_params', 'apply_style_theme', 'apply_scenario',
   'configure_game_meta', 'update_basic_info', 'manage_npc',
   'manage_asset', 'manage_audio', 'manage_achievements',
   'manage_scenes', 'manage_leaderboard', 'edit_node_graph',

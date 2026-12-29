@@ -165,3 +165,60 @@ test('ordinary briefs, titles, genres and sound names do not force a fixed chain
   assert.deepEqual(rule.chain,['kill','kill']);
   assert.equal(rule.cue,'onJump');
 });
+
+test('visited stages switch combo requirements as well as rewards, without changing other stages',()=>{
+  const rule=creationRule('adventure','冲刺后获得护盾，重访冲刺后收集水晶获得加分，共鸣');
+  assert.deepEqual(rule.chain,['dash']);
+  assert.deepEqual(rule.returnChain,['dash','crystal']);
+  const engine=getEngine('adventure');
+  const previous={relay:{genre:'adventure',memory:{runs:1,beacons:[1],history:[]}}};
+  const state=engine.init(field,{resonance:rule},undefined,previous);
+  relayEvent(state,'dash');
+  assert.equal(state.relay.clears,0);
+  assert.equal(state.relay.progress,1);
+  const before=state.score;
+  state.frame++;
+  relayEvent(state,'crystal');
+  assert.equal(state.score-before,50);
+  assert.equal(state.relay.clears,1);
+  state.level=2;
+  state.frame+=100;
+  engine.update(state,{});
+  assert.equal(state.relay.restored,false);
+  relayEvent(state,'dash');
+  assert.equal(state.relay.activeGift,'guard');
+});
+
+test('each campaign can produce a replayable progression with no world save',async t=>{
+  const saved=storage(t);
+  const {studyBranches}=await import('./branchStudy.js');
+  const {createLane}=await import('../../web/src/gameplay/trials.js');
+  const {actionsFor,decodeInput}=await import('../../web/src/gameplay/evolution.js');
+  for (const genre of ['shooter','adventure','platformer']) {
+    const config=getTemplate(genre).config;
+    const actions=actionsFor(genre);
+    const source=createLane(genre,{config},42);
+    const tape=[];
+    for(let i=0;i<600 && !source.state.over && !source.state.won;i++) {
+      const mask=genre==='shooter' ? 16 : genre==='adventure' ? 8+(i%85===0?16:0) : 2+(i%54===4?4:0);
+      tape.push(mask);
+      source.step(decodeInput(actions,mask));
+    }
+    const data={genre,config,recordings:[{seed:42,tape}]};
+    const branches=studyBranches(data);
+    assert.ok(branches.length && branches.length<=3,genre);
+    assert.deepEqual(branches,studyBranches(data));
+    for (const {rule,trials:[trial]} of branches) {
+      assert.deepEqual(rule.returnChain.slice(0,-1),rule.chain);
+      for (const [beacons,frame,gift] of [[[],trial.first,rule.gift],[trial.lit,trial.returnFirst,rule.returnGift]]) {
+        const lane=createLane(genre,{config:{...config,resonance:rule},beacons},42);
+        for (const mask of tape.slice(0,frame-1)) lane.step(decodeInput(actions,mask));
+        assert.equal(lane.state.relay.clears,0);
+        lane.step(decodeInput(actions,tape[frame-1]));
+        assert.equal(lane.state.relay.activeGift,gift);
+      }
+    }
+    assert.deepEqual(studyBranches({...data,recordings:[{seed:42,tape:tape.slice(0,1)}]}),[]);
+  }
+  assert.equal(saved.size,0);
+});

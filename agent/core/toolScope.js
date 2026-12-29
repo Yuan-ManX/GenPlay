@@ -1,6 +1,9 @@
 // The catalog controls what the model sees, never what an action is allowed
 // to do. Core tools and new extensions remain available by default.
 const groups = [
+  [/patrol|diorama|3d|巡逻|守卫|立体|level|adventure|tile|layout|room|map|ruin|关卡|冒险|地图|布局|房间|机关|遗迹|マップ|遺跡|部屋|유적|모험|방|salas?|ruinas?|mapa|nivel/i,'design_rooms'],
+  [/animat|companion|motion|keyframe|pet\b|伙伴|宠物|动画|动效|关键帧|相棒|アニメ|アクション|동료|애니메이션|animaci|compañero/i,
+    'animate_companion'],
   [/music|audio|sound|bgm|sfx|beat|melody|音乐|音效|声音|配乐|节奏|音楽|効果音|音声|음악|소리|효과음|música|sonido|ritmo/i,
     'manage_audio compose_music'],
   [/\bart\b|assets?|sprite|image|visual|theme|style|color|background|vfx|particle|美术|素材|资源|图像|图片|画面|风格|主题|特效|场景|背景|粒子|画像|テーマ|素材|アート|이미지|배경|테마|효과|arte|imagen|recurso|estilo|tema|fondo/i,

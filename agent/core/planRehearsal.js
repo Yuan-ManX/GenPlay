@@ -9,8 +9,10 @@ import { tweakParamsTool } from '../tools/tweakParams.js';
 import { forgeResonanceTool } from '../tools/forgeResonance.js';
 import { playTestTool } from '../tools/playTest.js';
 import { studyOpeningTool } from '../tools/studyOpening.js';
+import { designRoomsTool } from '../tools/designRooms.js';
+import { animateCompanionTool } from '../tools/animateCompanion.js';
 
-const factories=[studyOpeningTool,createGameTool,weaveWorldTool,applyStyleThemeTool,tweakParamsTool,forgeResonanceTool,playTestTool];
+const factories=[designRoomsTool,animateCompanionTool,studyOpeningTool,createGameTool,weaveWorldTool,applyStyleThemeTool,tweakParamsTool,forgeResonanceTool,playTestTool];
 
 // Never return a world id, saved history, scripts or editor actions. Both
 // sides of the comparison start with private game state.
@@ -44,11 +46,12 @@ export async function projectPlan(agent,sessionId,planId,signal) {
     const tool=factory({gameService:store});
     return [tool.name,tool];
   }));
-  async function perform(name,args) {
+  async function perform(name,args,reviewedDesign=true) {
     const tool=tools.get(name);
     const result=await runAction(name,args,{...tool,label:name,async execute(_id,input,actionSignal) {
-      const simulating=name==='study_opening' || name==='play_test';
-      const details=await tool.execute(simulating ? {...input,signal:actionSignal} : input);
+      const simulating=tool.requiresReview || name==='play_test';
+      const details=await tool.execute({...input,...(simulating && {signal:actionSignal}),
+        ...(tool.reviewEdit && {reviewedDesign})});
       return {content:[],details,isError:!details.ok};
     }},signal);
     return result.details;
@@ -60,11 +63,20 @@ export async function projectPlan(agent,sessionId,planId,signal) {
     if (!data?.ok) return {ok:false,error:data?.error || '无法试演当前计划。'};
     if (name==='play_test') {
       const {frames,score,outcome,seed,duration,issues,resonance}=data;
-      check={frames,score,outcome,seed,duration,issues,resonance};
+      check={frames,score,outcome,seed,duration,issues,resonance,companion:data.companion,guide:data.guide};
     } else if (create && actions.length>2) before=playable(draft);
   }
+  // A reachable route may still fail under real guard movement. The same
+  // review tool can search for a winning variant without writing to draft.
+  let patrol;
+  if (!signal?.aborted && check?.guide?.hp===0 && actions.some(a=>a.name==='design_rooms')) {
+    const test=await perform('design_rooms',{gameId:'preview',tunePatrols:true},false);
+    if (test?.patrol && test.guide.won) {
+      patrol={change:test.patrol,guide:test.guide,rooms:test.roomDraft.rooms};
+    }
+  }
   // A secondary study may fail or time out without invalidating the playable draft.
-  if (!signal?.aborted && !plan.opening && actions.length<12 && Object.hasOwn(openingProfiles,draft.genre)) {
+  if (!signal?.aborted && !plan.opening && !plan.branch && !actions.some(a=>tools.get(a.name)?.reviewEdit) && actions.length<12 && Object.hasOwn(openingProfiles,draft.genre)) {
     const study=await perform('study_opening',{gameId:'preview',seed:check.seed});
     if (study?.ok) opening=study.opening;
   }
@@ -73,5 +85,5 @@ export async function projectPlan(agent,sessionId,planId,signal) {
     const latest=await agent.gameService.getById(plan.gameId);
     if (!latest || (latest.updatedAt ?? null)!==plan.version) return stale;
   }
-  return {ok:true,game:playable(draft),before:before || undefined,check,...(opening && {opening})};
+  return {ok:true,game:playable(draft),before:before || undefined,check,...(opening && {opening}),...(patrol && {patrol})};
 }

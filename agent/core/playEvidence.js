@@ -3,7 +3,7 @@ import { checkGameplay } from '../tools/playTest.js';
 
 const creations = new Set(['create_game','generate_game_template','remix_game','weave_world','forge_resonance','import_game']);
 const edits = new Set(['edit_config_field','edit_game','tweak_params','rapid_iterate','balance_game',
-  'configure_physics','save_game','update_basic_info']);
+  'design_rooms','animate_companion','configure_physics','save_game','update_basic_info']);
 
 function metrics(report) {
   const { frames, score, status, outcome } = report;
@@ -64,7 +64,7 @@ export function playEvidence(history = []) {
     if (remember && result.ok && id) {
       trials.set(id,{id,seed:result.seed,duration:result.duration,...metrics(result)});
     }
-    if (!change && !planned && !result.resonance && !result.ruleHits && !result.returnTrial) return;
+    if (!change && !planned && !result.guide && !result.companion && !result.resonance && !result.ruleHits && !result.returnTrial) return;
     pending.delete(id);
     const check = { id, name:change?.name ?? planned?.name ?? id, seed:result.seed, duration:result.duration,
       after:metrics(result), summary:result.summary, issues:result.issues.slice(0,5) };
@@ -78,6 +78,8 @@ export function playEvidence(history = []) {
         check.summary += '。原版未完成试玩，无法比较';
       }
     }
+    if (result.guide) check.guide=result.guide;
+    if (result.companion) check.companion=result.companion;
     if (result.resonance) check.resonance = {...result.resonance,genre:result.genre,
       sourceVersion:result.version ?? result.resonance.sourceVersion};
     if (result.returnTrial) check.returnTrial = result.returnTrial;
