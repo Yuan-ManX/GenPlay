@@ -597,3 +597,337 @@ test('one early loss vetoes gains in another recording and validation uses an un
   assert.ok(![42,1379].includes(result.opening.validation.seed));
   assert.deepEqual(s.writes,[]);
 });
+
+async function recordCampaign(s) {
+  const game=s.games.get('one');
+  Object.assign(game,{genre:'adventure',config:structuredClone(getTemplate('adventure').config)});
+  const tape=Array.from({length:140},(_,i)=>8+(i%85===0 ? 16 : 0));
+  return s.agent.runEditorTool('compare_feel',{gameId:'one',seed:42,
+    recording:{updatedAt:game.updatedAt,tape}},'s');
+}
+
+test('two-visit branch survives restart, rehearses in private, then creates a separate playable game',async t=>{
+  const s=studio(t,true);
+  const recorded=await recordCampaign(s);
+  assert.equal(recorded.branches.length,3);
+  const original=structuredClone(s.games.get('one'));
+  s.service.memory.save();
+  const {send,service,writes,games}=s.restart();
+  const result=await send('Branch from replays',{...target,planEdit:{replayId:recorded.replayId,option:1}});
+  const {branch,steps,revision}=result.creationPlan;
+  assert.deepEqual(branch.rule.chain,['dash','crystal']);
+  assert.deepEqual(branch.rule.returnChain,['dash','crystal','dash']);
+  assert.equal(branch.trials[0].first,35);
+  assert.equal(branch.trials[0].returnFirst,86);
+  assert.notEqual(branch.simulation.seed,branch.trials[0].seed);
+  assert.deepEqual(steps.map(s=>s.action.name),['forge_resonance','play_test']);
+  const draft=await service.rehearse({sessionId:'s',planId:revision});
+  assert.deepEqual(draft.game.config.resonance,branch.rule);
+  assert.equal(draft.opening,undefined);
+  assert.deepEqual(writes,[]);
+  const saved=await send('执行计划',{planId:revision});
+  assert.equal(saved.creationPlan.status,'completed');
+  assert.deepEqual(writes,['create']);
+  assert.deepEqual(games.get('one'),original);
+  assert.deepEqual(games.get(saved.currentGameId).config,draft.game.config);
+});
+
+test('branch choices bind to the recording, game revision and session, then invalidate evidence on edits',async t=>{
+  const s=studio(t);
+  const first=await recordCampaign(s);
+  const next=await recordCampaign(s);
+  const review=replayId=>s.send('从实玩生成分支',{...target,planEdit:{replayId,option:2}});
+  assert.match((await review(first.replayId)).reply,/录制已更新/);
+  const missing=await s.agent.runEditorTool('study_branch',{gameId:'one'},'different');
+  assert.equal(missing.ok,false);
+  const {creationPlan}=await review(next.replayId);
+  assert.equal(creationPlan.branch.option,2);
+  const update=params=>s.send('更新',{planId:creationPlan.revision,planEdit:{index:0,params}});
+  const rule=creationPlan.branch.rule;
+  assert.equal((await update({...rule,returnChain:['kill']})).creationPlan.revision,creationPlan.revision);
+  const edited=await update({...rule,returnChain:['crystal','dash']});
+  assert.equal(edited.creationPlan.branch,undefined);
+  await s.db.update('one',{name:'Revised'});
+  assert.equal((await s.send('执行计划')).creationPlan.status,'stale');
+  assert.equal((await s.agent.runEditorTool('study_branch',{gameId:'one'},'s')).ok,false);
+  assert.deepEqual(s.writes,['one']);
+});
+
+test('model picks a verified progression without speculative writes or additional tool calls',async t=>{
+  const s=studio(t);
+  await recordCampaign(s);
+  s.agent.provider.apiKey='stub';
+  let calls=0;
+  s.agent.provider.planTurn=async (messages,tools)=>{
+    if (++calls===1) return {fullText:'',calls:[
+      {id:'before',name:'tweak_params',args:{speed:7}},
+      {id:'study',name:'study_branch',args:{prefer:'charge'}},
+      {id:'after',name:'forge_resonance',args:{chain:['dash']}},
+    ]};
+    assert.deepEqual(tools,[]);
+    const report=JSON.parse(messages.at(-1).content);
+    assert.equal(report.branch.rule.gift,'charge');
+    assert.ok(report.branch.trials[0].returnFirst);
+    return {fullText:'Review this branch.',calls:[]};
+  };
+  const result=await s.send('Use recorded actions to propose a recharge combo',target);
+  assert.equal(result.reply,'Review this branch.');
+  assert.equal(result.creationPlan.branch.option,2);
+  assert.deepEqual(result.toolTrace,[{tool:'study_branch',ok:true}]);
+  assert.deepEqual(s.writes,[]);
+});
+
+test('a companion draft survives restart and rehearsal uses the edited keys before a single write',async t=>{
+  const s=studio(t,true);
+  const result=await s.send('添加一个冰蓝的动态伙伴',target);
+  const {steps,revision}=result.creationPlan;
+  const spec=structuredClone(steps[0].action.params.spec);
+  assert.equal(spec.palette,'frost');
+  spec.clips.score.keys[1].lift=16;
+  const edited=await s.send('edit',{planId:revision,planEdit:{index:0,params:{spec}}});
+  const planId=edited.creationPlan.revision;
+  assert.notEqual(planId,revision);
+  const {service,send,games,writes}=s.restart();
+  const draft=await service.rehearse({sessionId:'s',planId});
+  assert.equal(draft.before.config.companion,undefined);
+  assert.deepEqual(draft.game.config.companion,spec);
+  assert.equal(draft.check.companion.first.idle,0);
+  assert.deepEqual(writes,[]);
+  const run=await send('执行计划',{planId});
+  assert.equal(run.creationPlan.status,'completed');
+  assert.deepEqual(run.checks[0].companion,draft.check.companion);
+  assert.deepEqual(games.get('one').config.companion,spec);
+  assert.deepEqual(writes,['one']);
+  const next=await send('动态伙伴',target);
+  assert.deepEqual(next.creationPlan.steps[0].action.params.spec,spec);
+});
+
+test('native animation tool accepts a single authored clip and ends the batch for review',async t=>{
+  const s=studio(t);
+  s.agent.provider.apiKey='stub';
+  const clip={duration:25,ease:'linear',keys:[{at:0,lift:0,tilt:0,wings:10,glow:10},
+    {at:100,lift:25,tilt:8,wings:90,glow:90}]};
+  let calls=0;
+  s.agent.provider.planTurn=async (messages,tools)=>{
+    if (++calls===1) {
+      assert.ok(tools.find(x=>x.name==='animate_companion')?.parameters.properties.clip);
+      return {fullText:'',calls:[
+        {id:'clip',name:'animate_companion',args:{event:'score',clip,palette:'mint'}},
+        {id:'extra',name:'tweak_params',args:{speed:10}},
+      ]};
+    }
+    assert.deepEqual(tools,[]);
+    return {fullText:'Review the fox.',calls:[]};
+  };
+  const result=await s.send('Make the companion lift up on score',target);
+  assert.deepEqual(result.toolTrace,[{tool:'animate_companion',ok:true}]);
+  assert.deepEqual(result.creationPlan.steps[0].action.params.spec.clips.score,clip);
+  assert.deepEqual(s.writes,[]);
+});
+
+test('local design can pair a new game with motion and retime one reaction later',async t=>{
+  const {send,service,games,writes}=studio(t);
+  const result=await send('先规划创建一个冒险游戏，然后添加一个冰蓝动态伙伴');
+  const {revision,steps}=result.creationPlan;
+  assert.deepEqual(steps.map(s=>s.action?.name),['create_game','animate_companion','play_test']);
+  const draft=await service.rehearse({sessionId:'s',planId:revision});
+  assert.equal(draft.game.config.companion.palette,'frost');
+  assert.deepEqual(writes,[]);
+  const {creationPlan}=await send('执行计划',{planId:revision});
+  const id=creationPlan.gameId;
+  assert.equal(creationPlan.status,'completed');
+  assert.deepEqual(writes,['create',id]);
+  const before=games.get(id).config.companion;
+  const update=await send('把得分动作调到 0.6 秒',{selectedGameId:id});
+  const spec=update.creationPlan.steps[0].action.params.spec;
+  const expected=structuredClone(before);
+  expected.clips.score.duration=36;
+  assert.deepEqual(spec,expected);
+  assert.equal(before.clips.score.duration,48);
+});
+
+test('a malformed clip can be corrected once within the same native review turn',async t=>{
+  const s=studio(t);
+  s.agent.provider.apiKey='stub';
+  let calls=0;
+  const schemas=[];
+  const key=at=>({at,lift:0,tilt:0,wings:32,glow:27});
+  s.agent.provider.planTurn=async (messages,tools)=>{
+    schemas.push(tools.map(t=>t.name));
+    if (calls++===0) return {fullText:'',calls:[{id:'attempt',name:'animate_companion',args:{
+      event:'idle',clip:{duration:80,ease:'smooth',keys:[key(0),key(50),key(50),key(100)]},
+    }}]};
+    if (calls===2) return {fullText:'',calls:[
+      {id:'prefix',name:'create_game',args:{genre:'racing',description:'Race'}},
+      {id:'correct',name:'animate_companion',args:{
+        event:'idle',clip:{duration:80,ease:'smooth',keys:[key(0),key(50),key(100)]},
+      }},
+    ]};
+    return {fullText:'Updated.',calls:[]};
+  };
+  const result=await s.send('Give the companion a slower idle animation',target);
+  assert.deepEqual(schemas.slice(1),[['animate_companion'],[]]);
+  assert.deepEqual(result.creationPlan.steps[0].action.params.spec.clips.idle.keys.map(k=>k.at),[0,50,100]);
+  assert.deepEqual(s.writes,[]);
+});
+
+test('a new phase adventure and companion rehearse as a single playable draft before saving',async t=>{
+  const s=studio(t);
+  const {creationPlan:plan}=await s.send('先规划创建3间双相遗迹，种子 78，然后添加一个冰蓝动态伙伴');
+  assert.deepEqual(plan.steps.map(step=>step.action.name),['create_game','design_rooms','animate_companion','play_test']);
+  const preview=await s.service.rehearse({sessionId:'s',planId:plan.revision});
+  assert.equal(preview.game.config.phaseRooms.length,3);
+  assert.equal(preview.game.config.companion.palette,'frost');
+  assert.equal(preview.check.guide.won,true);
+  assert.equal(preview.check.guide.flips,6);
+  assert.deepEqual(s.writes,[]);
+  const saved=await s.send('执行计划',{planId:plan.revision});
+  assert.deepEqual(saved.checks[0].guide,preview.check.guide);
+  const game=s.games.get(saved.currentGameId);
+  assert.deepEqual(game.config,preview.game.config);
+  const next=await s.send('重绘第 2 间，种子 3',{selectedGameId:game.id});
+  const {rooms}=next.creationPlan.steps[0].action.params;
+  assert.deepEqual(rooms[0],game.config.phaseRooms[0]);
+  assert.notDeepEqual(rooms[1],game.config.phaseRooms[1]);
+  assert.deepEqual(rooms[2],game.config.phaseRooms[2]);
+});
+
+test('level generation on an existing adventure offers an editable map and runs real pointer controls',async t=>{
+  const s=studio(t);
+  const game=s.games.get('one');
+  Object.assign(game,{genre:'adventure',config:structuredClone(getTemplate('adventure').config)});
+  const events=[];
+  const result=await s.send('生成3个程序化关卡',{...target,onEvent:e=>events.push(e)});
+  assert.deepEqual(result.toolTrace,[{tool:'design_rooms',ok:true}]);
+  assert.deepEqual(events.filter(e=>e.type==='tool_progress').map(e=>e.completed),[1,2,3]);
+  const {revision,steps}=result.creationPlan;
+  const rooms=structuredClone(steps[0].action.params.rooms);
+  const bad=[['@.#..*..>','..#......','..#......','..#......','..#......']];
+  const edit=rows=>s.send('edit',{planId:revision,planEdit:{index:0,params:{rooms:rows}}});
+  const blocked=await edit(bad);
+  assert.equal(blocked.creationPlan.revision,revision);
+  assert.match(blocked.reply,/无法集齐/);
+  rooms.reverse();
+  const changed=await edit(rooms);
+  assert.deepEqual(s.writes,[]);
+  const run=await s.send('Run plan',{planId:changed.creationPlan.revision});
+  assert.deepEqual(s.games.get('one').config.phaseRooms,rooms);
+  assert.equal(run.checks[0].guide.cleared,3);
+  assert.deepEqual(s.games.get('one').config.player,game.config.player);
+});
+
+test('one native repair opens a blocked tile, replays the exact map and preserves a reviewable draft',async t=>{
+  const s=studio(t);
+  Object.assign(s.games.get('one'),{genre:'adventure',config:structuredClone(getTemplate('adventure').config)});
+  s.agent.provider.apiKey='stub';
+  const rooms=[['@.#..*..>','..#......','..#......','..#......','..#......']];
+  const traces=[];
+  s.agent.provider.planTurn=async (messages,tools)=>{
+    traces.push({messages,tools});
+    return traces.length===1 ? {fullText:'',calls:[
+      {id:'map',name:'design_rooms',args:{rooms}},
+      {id:'tune',name:'tweak_params',args:{speed:7}},
+    ]} : {fullText:'Map ready for review.',calls:[]};
+  };
+  const result=await s.send('Build an adventure map with a short path',target);
+  assert.deepEqual(result.toolTrace,[{tool:'design_rooms',ok:false},{tool:'design_rooms',ok:true}]);
+  assert.deepEqual(s.writes,[]);
+  assert.equal(traces.length,2);
+  assert.deepEqual(traces[1].tools,[]);
+  const reports=traces[1].messages.filter(m=>m.role==='tool');
+  assert.equal(reports.length,2);
+  assert.notEqual(reports[0].tool_call_id,reports[1].tool_call_id);
+  assert.equal(JSON.parse(reports[1].content).guide.won,true);
+  assert.deepEqual(result.creationPlan.tileFix,{room:1,row:1,column:3,tile:'.'});
+  const next=result.creationPlan.steps[0].action.params.rooms[0];
+  assert.deepEqual(next,['@....*..>',...rooms[0].slice(1)]);
+  assert.deepEqual(s.games.get('one').config.phaseRooms,undefined);
+});
+
+test('a fatal plan rehearsal proposes one measured guard move and rechecks the change before adoption',async t=>{
+  const s=studio(t);
+  const config={...getTemplate('adventure').config,player:{hp:1,speed:4.6}};
+  Object.assign(s.games.get('one'),{genre:'adventure',config});
+  const {creationPlan:base}=await s.send('设计双相遗迹',target);
+  const rooms=[['@..!..*.>',...Array(4).fill('.........')]];
+  const view={sky:'tide',pitch:45,yaw:-15,move:'follow'};
+  const {creationPlan}=await s.send('edit',{planId:base.revision,planEdit:{index:0,params:{rooms,view}}});
+  const planId=creationPlan.revision;
+  const {patrol,game,check}=await s.service.rehearse({sessionId:'s',planId});
+  assert.equal(check.guide.won,false);
+  assert.equal(check.guide.beats.at(-1).event,'loss');
+  assert.equal(patrol.guide.won,true);
+  assert.equal(patrol.change.loss,check.guide.frames);
+  assert.equal(patrol.change.from,3);
+  assert.equal(patrol.change.to,12);
+  assert.deepEqual(game.config.phaseRooms,rooms);
+  assert.equal(patrol.rooms[0].join('').split('!').length,2);
+  const adopted=await s.send('采用守卫调整',{planId,planEdit:{patrol:patrol.change}});
+  assert.notEqual(adopted.creationPlan.revision,planId);
+  assert.deepEqual(adopted.creationPlan.steps[0].action.params,{rooms:patrol.rooms,view});
+  assert.deepEqual(s.writes,[]);
+  const saved=await s.send('Run plan',{planId:adopted.creationPlan.revision});
+  assert.deepEqual(saved.checks[0].guide,patrol.guide);
+  assert.equal(s.games.get('one').config.player.hp,1);
+  const keep=await s.send('优化守卫路线',target);
+  assert.ok(!keep.creationPlan);
+  assert.deepEqual(s.writes,['one']);
+});
+
+test('3D map creation, camera-only edits and returning to flat keep the exact layout',async t=>{
+  const s=studio(t);
+  const {creationPlan}=await s.send('Create 4 dusk 3D phase rooms, seed 83 then add a mint motion companion');
+  assert.equal(creationPlan.steps[1].action.params.view.sky,'dusk');
+  const saved=await s.send('Run plan',{planId:creationPlan.revision});
+  const id=saved.currentGameId;
+  const {phaseRooms,companion}=s.games.get(id).config;
+  assert.equal(phaseRooms.length,4);
+  for (const [prompt,sky] of [['切换到潮汐3D视角','tide'],['Switch to 2D view',undefined]]) {
+    const draft=await s.send(prompt,{selectedGameId:id});
+    const apply=await s.send('Run plan',{planId:draft.creationPlan.revision});
+    assert.equal(apply.creationPlan.status,'completed');
+    const cfg=s.games.get(id).config;
+    assert.equal(cfg.diorama?.sky,sky);
+    assert.deepEqual(cfg.phaseRooms,phaseRooms);
+    assert.deepEqual(cfg.companion,companion);
+  }
+});
+
+test('native review exposes measured patrol progress and a concise replay to the model',async t=>{
+  const s=studio(t);
+  const config={...getTemplate('adventure').config,player:{hp:1,speed:4.6},
+    phaseRooms:[['@..!..*.>',...Array(4).fill('.........')]]};
+  Object.assign(s.games.get('one'),{genre:'adventure',config});
+  const progress=[];
+  let feedback;
+  s.agent.provider.apiKey='stub';
+  s.agent.provider.planTurn=async (messages,schemas)=>{
+    const response=messages.find(m=>m.role==='tool');
+    if (!response) return {fullText:'',calls:[{id:'patrol',name:'design_rooms',args:{tunePatrols:true}}]};
+    assert.deepEqual(schemas,[]);
+    feedback=JSON.parse(response.content);
+    return {fullText:'The route now clears.',calls:[]};
+  };
+  const draft=await s.send('Review patrols in my adventure',{...target,onEvent:e=>{
+    if(e.type==='tool_progress' && e.stage==='patrols') progress.push(e.completed);
+  }});
+  assert.deepEqual(progress,[1,2]);
+  assert.equal(feedback.guide.won,true);
+  assert.equal(feedback.guide.beats,undefined);
+  assert.deepEqual(feedback.patrol,draft.creationPlan.patrol);
+  assert.deepEqual(s.writes,[]);
+});
+
+test('the board can submit an unsaved patrol layout and the search can decline a losing adjustment',async t=>{
+  const s=studio(t);
+  const config={...getTemplate('adventure').config,player:{hp:1,speed:4.6}};
+  Object.assign(s.games.get('one'),{genre:'adventure',config});
+  const draft=rows=>s.send('优化守卫路线',{...target,planEdit:{patrolStudy:{rooms:[rows],view:{sky:'frost'}}}});
+  const walls=await draft(['@..!..*.>',...Array(4).fill('#########')]);
+  assert.ok(!walls.creationPlan);
+  const open=await draft(['@..!..*.>',...Array(4).fill('.........')]);
+  assert.equal(open.creationPlan.steps[0].action.params.view.sky,'frost');
+  assert.equal(open.creationPlan.patrol.guard,'!');
+  assert.deepEqual(s.writes,[]);
+  assert.equal(config.phaseRooms,undefined);
+});
