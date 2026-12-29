@@ -18,7 +18,6 @@ const ctx = canvas.getContext('2d');
 const pads = dialog.querySelector('#pads');
 const overlay = dialog.querySelector('#resume');
 const toggle = dialog.querySelector('#pause');
-const [,neon] = document.querySelectorAll('.scene img');
 const {width:W,height:H} = canvas;
 const step = 1000 / 60;
 let field, unbind;
@@ -38,7 +37,6 @@ let mode = 'closed';
 const sprites = {
   cat: ['.w....w.','.wo..ow.','.wwwwww.','wwdwwdww','wwwppwww','.wwwwww.','oooroooo','.ww..ww.'],
   coin: ['..yyyy..','.yooooy.','yoyyyroy','yoyyyroy','yoyyyroy','yoyyyroy','.yooooy.','..yyyy..'],
-  car: ['..rrrr..','.ryrryr.','.rddddr.','drrrrrrd','.rrrrrr.','drbbbbrd','drddddrd','.ryrryr.'],
 };
 const colors = {w:'#fff9ef',o:'#ff881d',d:'#141224',p:'#fc9195',r:'#ff4a57',y:'#ffea64',b:'#5feaff'};
 function box(x,y,w,h,color) {
@@ -58,22 +56,6 @@ function label(value,x,y,size=20) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#fff';
   ctx.fillText(value,x,y);
-}
-function drawRace(s) {
-  if (neon.naturalWidth) ctx.drawImage(neon,-257,0,916,H);
-  box(0,0,W,H,'#090822ce');
-  for (let i=0;i<s.lanes;i++) {
-    if (i===s.lane) box(s.laneW*i,0,s.laneW,H,'#599eff24');
-  }
-  for (let i=1;i<s.lanes;i++) for (let y=-40;y<H;y+=40) box(s.laneW*i,y+s.scrollY,4,21,'#c9aaff99');
-  box(0,0,6,H,'#ee46ab');
-  box(W-6,0,6,H,'#43d9ff');
-  s.obstacles.forEach(e=>{
-    box(e.x-3,e.y+4,36,26,'#fb4f67');
-    box(e.x,e.y+4,30,15,'#1c1434');
-    box(e.x,e.y+9,30,5,'#ffcf75');
-  });
-  sprite('car',s.player.x,s.player.y,5);
 }
 function drawBoard(s) {
   if (game==='snake') {
@@ -115,8 +97,7 @@ function drawBoard(s) {
 function draw() {
   if (engine.resolution) return engine.render(state,ctx,gameText);
   box(0,0,W,H,'#17152c');
-  if (game==='racing') drawRace(state);
-  else drawBoard(state);
+  drawBoard(state);
   const scoreX = game === 'snake' && (state.food.y < 3 && state.food.x < 7 ||
     state.body.some(p=>p.y<3 && p.x<7)) ? W-73 : 73;
   box(scoreX-65,8,130,34,'#080a15cf');
@@ -182,7 +163,6 @@ function reset() {
     platformer:{platform:{count:8}},
   };
   state=engine.init(field,config[game],engine.relayGenre ? 'demo-'+game : undefined);
-  if (game==='racing') state.player.x=(state.lane+.5)*state.laneW-state.player.w/2;
   draw();
 }
 function press(key) {

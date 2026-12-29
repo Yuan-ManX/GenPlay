@@ -1,5 +1,8 @@
 // Only the game HUD and instructions are included on the public site.
 export const arcadeMessages = {
+  '左右键或点按两侧换道 · 避开车流':['Use ← → or tap either side to dodge traffic','左右キーまたは左右タップで車を避けよう','방향키나 양쪽 터치로 차를 피하세요','Usa ← → o toca los lados para evitar el tráfico'],
+  '左右换道 · 收集三枚能量晶体抵挡一次碰撞':['Switch lanes · 3 crystals block one crash','左右で車線変更 · 結晶3個で衝突を1回防ぐ','차선 변경 · 수정 3개로 충돌 한 번 방어','Cambia de carril · 3 cristales bloquean un choque'],
+  '赛段':['Stage','区間','구간','Etapa'],
   '击破':['Kill','撃破','격파','Baja'],
   '擦弹':['Graze','かすり','스치기','Roce'],
   '补给':['Supply','補給','보급','Suministro'],

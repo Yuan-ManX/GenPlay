@@ -1,4 +1,7 @@
+import { phaseTiles } from '../gameplay/phaseGrid.js';
+import { PatrolEvidence } from './RoomEditor.jsx';
 import { canRehearse } from '../../../shared/design.js';
+import { BranchEvidence } from './BranchReplay.jsx';
 import OpeningStudy from './OpeningStudy.jsx';
 import PlanRehearsal from './PlanRehearsal.jsx';
 import { useI18n } from '../i18n/Language.jsx';
@@ -28,6 +31,10 @@ export default function CreationPlan({ plan, sessionId, live=false, current=true
       <span role="status">{interrupted ? tr("待核对") : tr(states[plan.status])}</span>
     </div>
     <progress aria-label={tr("计划完成步数")} value={done} max={plan.steps.length} />
+    {plan.tileFix && <p className="gp-plan-note">{tr('已修复第 {room} 间第 {row} 行第 {column} 列，改为{tile}。',
+      {...plan.tileFix,tile:tr(phaseTiles[plan.tileFix.tile])})}</p>}
+    {plan.patrol && <PatrolEvidence change={plan.patrol}/>}
+    {plan.branch && <BranchEvidence branch={plan.branch}/>}
     {plan.opening && <OpeningStudy study={plan.opening}/>}
     <ol>
       {plan.steps.map((step,i) => <li key={i} data-state={step.status}>
@@ -63,7 +70,12 @@ export default function CreationPlan({ plan, sessionId, live=false, current=true
         : plan.status==='stale' ? <button onClick={()=>command('更新计划版本')}>{tr("更新计划版本")}</button>
         : <>
           {sessionId && canRehearse(plan) && <button className="gp-try-plan" onClick={()=>setRehearsing(true)}>▷ {tr('试玩完整计划')}</button>}
-          {rehearsing && <PlanRehearsal key={plan.revision} sessionId={sessionId} planId={plan.revision}
+          {rehearsing && <PlanRehearsal branch={plan.branch} key={plan.revision} sessionId={sessionId} planId={plan.revision}
+            adoptPatrol={({room,from,to,guard})=>{
+              setRehearsing(false);
+              const message=tr('采用守卫调整');
+              send(message,plan.revision,message,{patrol:{room,from,to,guard}});
+            }}
             adopt={study=>{
               setRehearsing(false);
               const message=tr('将开局建议加入计划');

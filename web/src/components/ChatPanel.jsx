@@ -4,6 +4,7 @@ import { useI18n } from '../i18n/Language.jsx';
 import { runtimeLabel, toolLabel } from '../../../shared/genplay.js';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api } from '../services/api.js';
+import { companionGenres } from '../gameplay/companion.js';
 import { supportsTrial } from '../gameplay/trials.js';
 import events from '../services/events.js';
 import PlayEvidence from './PlayEvidence.jsx';
@@ -371,7 +372,7 @@ export default function ChatPanel({ selectedGenre, request, onBusy, sessionId, o
               message: data.args ? _shortArgs(data.args) : '',
             }]);
           } else if (type==='tool_progress' && data?.tool) {
-            const stage={variants:'试算参数',replays:'核对回放',validation:'复测'}[data.stage];
+            const stage={variants:'试算参数',replays:'核对回放',validation:'复测',rooms:'试走房间',patrols:'复测巡逻路线'}[data.stage];
             if (stage) setStreamTrace(prev=>prev.map(line=>line.tool===data.tool && line.status==='run'
               ? {...line,message:tr(stage)+' '+data.completed+'/'+data.total} : line));
           } else if (type === 'tool_end' && data?.tool) {
@@ -770,6 +771,10 @@ function buildSuggestions(toolResults) {
   const out = [];
   const seen = new Set();
   const created = toolResults.findLast(t => ['create_game', 'generate_game_template', 'remix_game'].includes(t.tool) && t.result?.ok);
+  if (created?.result?.game?.genre==='adventure') out.push({label:'双相遗迹',message:'设计双相遗迹'});
+  if (companionGenres.includes(created?.result?.game?.genre)) {
+    out.push({label:'动态伙伴',message:'动态伙伴'});
+  }
   if (supportsTrial(created?.result?.game?.genre)) {
     out.push({ label:'优化开局',message:'优化开局' }, { label: '录一局', message: '录一局' }, { label: '一局三变', message: '一局三变' });
   }
