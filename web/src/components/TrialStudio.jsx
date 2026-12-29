@@ -5,6 +5,7 @@ import { getEngine } from '../gameplay/registry.js';
 import { api } from '../services/api.js';
 import { actionsFor, describeChange, maxRounds, replayTrial, tryMove } from '../gameplay/evolution.js';
 import PlayRecorder, { actionLabels } from './PlayRecorder.jsx';
+import BranchReplay from './BranchReplay.jsx';
 import OpeningReplay from './OpeningReplay.jsx';
 import EchoVoyage from './EchoVoyage.jsx';
 import '../styles/trial.css';
@@ -16,6 +17,7 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
   const [error, setError] = useState('');
   const [recording, setRecording] = useState(!!request.payload?.record);
   const [evolution, setEvolution] = useState(null);
+  const [branch,setBranch]=useState(false);
   const [opening,setOpening]=useState(null);
   const [echo, setEcho] = useState(request.payload?.echo);
   const [saved, setSaved] = useState({});
@@ -29,6 +31,7 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
     const node = dialog.current;
     setGame(null);
     setOpening(null);
+    setBranch(false);
     setError('');
     setEvolution(null);
     setEcho(request.payload?.echo);
@@ -52,11 +55,14 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
       onKeyDown={e => { if (!echo || e.ctrlKey || e.metaKey) e.stopPropagation(); }}
       onKeyUp={e => { if (!echo) e.stopPropagation(); }}>
       <header>
-        <div><small>GENPLAY　/　PLAY STUDIO</small><h2 id="trial-title">{opening ? tr("开局调优") : echo ? tr("回声航路") : recording ? tr("录一局") : evolution ? tr("三局定手感") : tr("一局三变")}</h2></div>
+        <div><small>GENPLAY　/　PLAY STUDIO</small><h2 id="trial-title">{branch ? tr("实玩分支") : opening ? tr("开局调优") : echo ? tr("回声航路") : recording ? tr("录一局") : evolution ? tr("三局定手感") : tr("一局三变")}</h2></div>
         <button className="btn-ghost" onClick={onClose}>{tr("返回工作室 ×")}</button>
       </header>
       {error ? <p role="alert">{error}</p> : game
-        ? opening
+        ? branch
+          ? <BranchReplay game={game} evolution={evolution} back={()=>setBranch(false)}
+              review={onStudy && (option=>onStudy(game.id,tr('从实玩生成分支'),evolution.replayId,option))}/>
+          : opening
           ? <OpeningReplay game={game} study={opening} recordings={evolution.recordings}
               back={()=>setOpening(null)} review={onStudy && (()=>onStudy(game.id,tr('按实玩优化开局'),evolution.replayId))}/>
           : echo
@@ -66,14 +72,14 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
           ? <PlayRecorder game={game} seed={seed} sessionId={sessionId} onSession={onSession}
               previous={evolution?.recordings} onBack={() => setRecording(false)}
               onResult={result => { setEvolution(result); setRecording(false); }} />
-          : <Session game={game} sessionId={sessionId} onStudy={setOpening} initialSeed={seed} onSaved={onSaved} evolution={evolution}
+          : <Session game={game} onBranch={()=>setBranch(true)} sessionId={sessionId} onStudy={setOpening} initialSeed={seed} onSaved={onSaved} evolution={evolution}
               saved={saved} setSaved={setSaved} onRecord={startRecording} onEcho={setEcho} />
         : <p role="status">{tr("正在读取已保存的作品…")}</p>}
     </dialog>
   );
 }
 
-function Session({ game, sessionId, onStudy, initialSeed, onSaved, evolution, onRecord, saved, setSaved, onEcho }) {
+function Session({ game, sessionId, onStudy, onBranch, initialSeed, onSaved, evolution, onRecord, saved, setSaved, onEcho }) {
   const tr = useI18n();
   const [demoSeed, setDemoSeed] = useState(initialSeed);
   const [index, setIndex] = useState((evolution?.rounds.length || 1) - 1);
@@ -231,7 +237,10 @@ function Session({ game, sessionId, onStudy, initialSeed, onSaved, evolution, on
           <span>{advice.text}</span>
           <p>{advice.next}</p>
         </div>
-        {evolution.replayId && <button className="btn-primary" disabled={!!busy} onClick={study}>
+        {evolution.replayId && evolution.branches?.length>0 && <button className="btn-primary" disabled={!!busy} onClick={onBranch}>
+          {tr('从实玩生成分支')}
+        </button>}
+        {evolution.replayId && evolution.canStudyOpening && <button className="btn-primary" disabled={!!busy} onClick={study}>
           {tr(busy==='opening'?'试算中…':'按实玩优化开局')}
         </button>}
         {advice.move && <button className="btn-ghost" aria-pressed={previewMove}

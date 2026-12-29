@@ -4,6 +4,9 @@ import { useEffect, useState, useMemo, useRef } from 'react';
 import { api } from '../services/api.js';
 import events from '../services/events.js';
 import { supportsTrial } from '../gameplay/trials.js';
+import RoomPanel from './RoomEditor.jsx';
+import MotionPanel from './MotionEditor.jsx';
+import { companionGenres } from '../gameplay/companion.js';
 import PlayEvidence from './PlayEvidence.jsx';
 import GamePreview from './GamePreview.jsx';
 import CommunityPanel from './CommunityPanel.jsx';
@@ -66,6 +69,8 @@ const TABS = [
   { key: 'library', label: '作品库', icon: '📚' },
   { key: 'templates', label: '模板', icon: '🧩' },
   { key: 'crew', label: '创作团', icon: '🎬' },
+  { key:'rooms', label:'双相遗迹' },
+  { key: 'motion', label:'动态伙伴' },
   { key: 'config', label: '配置', icon: '⚙️' },
   { key: 'scripts', label: '脚本', icon: '💻' },
   { key: 'tweak', label: '调参', icon: '🎚️' },
@@ -87,7 +92,7 @@ const TABS = [
 // nineteen entries at once. Each group remembers the last tab the user opened.
 const TAB_GROUPS = [
   { key: 'create', label: '创作', icon: '✨', hint: '起稿、作品库、模板、创作团与创作画像', tabs: ['basic', 'library', 'templates', 'crew', 'profile'] },
-  { key: 'design', label: '设计', icon: '🎨', hint: '配置、脚本、调参、节点、资产、主题与剧情', tabs: ['config', 'scripts', 'tweak', 'nodes', 'assets', 'theme', 'scenario'] },
+  { key: 'design', label: '设计', icon: '🎨', hint: '配置、脚本、调参、节点、资产、主题与剧情', tabs: ['config', 'rooms', 'motion', 'scripts', 'tweak', 'nodes', 'assets', 'theme', 'scenario'] },
   { key: 'operate', label: '运营', icon: '🚀', hint: '元设置、系统、社区、数据分析与版本', tabs: ['meta', 'systems', 'explore', 'analytics', 'history'] },
   { key: 'build', label: '工程', icon: '🛠️', hint: '源码视图与调试工具', tabs: ['code', 'debug'] },
 ];
@@ -269,7 +274,13 @@ export default function StudioPanel({ library, trialOpen, gameId, onGamesChange,
     }));
     offs.push(events.on('studio:patch-config', ({ gameId: id, payload }) => {
       if (!game || game.id !== id) loadGame(id);
-      else setGame((g) => g ? ({ ...g, config: payload.after ?? payload }) : g);
+      else setGame((g) => g ? ({ ...g, config: payload.patch ? {...g.config,...payload.patch} : payload.after ?? payload, updatedAt:payload.version ?? g.updatedAt }) : g);
+      if (payload.tab==='motion' || payload.tab==='rooms') {
+        setTab(payload.tab);
+        setSurface('play');
+        flash(tr(payload.tab==='rooms'?'双相遗迹已保存。':'动态伙伴已加入作品。'));
+        return;
+      }
       setTab('config');
       flash(tr("配置已更新：{value}", { value: payload.changes?.join(' · ') }));
     }));
@@ -912,6 +923,14 @@ export default function StudioPanel({ library, trialOpen, gameId, onGamesChange,
               {tab === 'templates' && <TemplateGallery onGamesChange={onGamesChange} onSelectGame={onSelectGame} flash={flash} />}
               {tab === 'crew' && <CrewStudio onGamesChange={onGamesChange} onSelectGame={onSelectGame} crewBlueprint={crewBlueprint} flash={flash} />}
               {tab === 'profile' && <ProfilePanel flash={flash} />}
+              {tab==='rooms' && <RoomPanel key={game.id+JSON.stringify([game.config?.phaseRooms,game.config?.diorama])} game={game} active={surface==='edit'} setGame={setGame}
+                onTry={()=>setSurface('play')}
+                study={patrolStudy=>events.emit('chat:send',{message:'优化守卫路线 game#'+game.id,
+                  display:tr('优化守卫路线'),planEdit:{patrolStudy}})}
+                ask={()=>events.emit('chat:send',{message:'设计双相遗迹 game#'+game.id,display:tr('双相遗迹')})}/>}
+              {tab === 'motion' && <MotionPanel key={game.id} game={game} active={surface==='edit'} setGame={setGame}
+                onTry={()=>setSurface('play')}
+                ask={()=>events.emit('chat:send',{message:'动态伙伴 game#'+game.id,display:tr('动态伙伴')})}/>}
               {tab === 'config' && <TabConfig game={game} setGame={setGame} />}
               {tab === 'scripts' && <TabScripts game={game} setGame={setGame} />}
               {tab === 'tweak' && <TabTweak game={game} setGame={setGame} runEditorAction={runEditorAction} />}
@@ -1058,6 +1077,12 @@ export default function StudioPanel({ library, trialOpen, gameId, onGamesChange,
             <div className="preview-col-head">
               <PlaybookMenu gameId={game.id} sessionId={sessionId} flash={flash} onFinished={()=>{loadGame(game.id);onGamesChange?.();}}/>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {game.genre==='adventure' &&
+                  <button className="btn-ghost btn-sm" onClick={()=>{setTab('rooms');setSurface('edit');}}>
+                    <Icon name="compass" size={15}/>{tr('双相遗迹')}</button>}
+                {companionGenres.includes(game.genre) &&
+                  <button className="btn-ghost btn-sm" onClick={()=>{setTab('motion');setSurface('edit');}}>
+                    <Icon name="create" size={15}/>{tr('动态伙伴')}</button>}
                 {supportsTrial(game.genre) && (
                   <button className="btn-ghost btn-sm" onClick={() => events.emit('studio:trial', { gameId:game.id, payload:{ record:true } })}
                     title={tr("从原版开始，用自己的操作试出两个新分支")}>{tr("录一局")}</button>

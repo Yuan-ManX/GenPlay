@@ -1,3 +1,5 @@
+import { islandCamera, islandView, drawIsland } from './diorama.js';
+import { isPhaseSet, phasePoint, solveRoom } from './phaseGrid.js';
 import { relayEvent, withResonance } from './resonance.js';
 import { DEFAULT_KEYS, clamp, hit } from './engine.js';
 import { disc, poly, glow, label, panel, jewel, sparks, tickFx, drawFx, meters, banner, arcadeAudio } from './arcade.js';
@@ -35,15 +37,20 @@ const chambers=[
   ]],
 ];
 const colors=['#74ffd2','#7ddcff','#ffb464','#fa98cd'];
-const at=(cell)=>({x:64+cell%9*64,y:90+Math.floor(cell/9)*62});
+const at=phasePoint;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 
 function enterRoom(s) {
-  const [name,map]=chambers[s.level-1];
+  const [name,map]=s.phaseRooms ? ['双相遗迹',s.phaseRooms[s.level-1]] : chambers[s.level-1];
+  if (s.phaseRooms) {
+    s.guideKey=null; s.phase='A'; s.switches=[]; s.gates=[]; s.pad=null; s.wave=0;
+  }
   s.name=name; s.clock=0; s.coins=[]; s.enemies=[]; s.blocks=[]; s.fx=[]; s.rays=[];
   s.target=null; s.dash=0; s.cooldown=0; s.hurt=0;
   for(const [i,symbol] of [...map.join('')].entries()) {
     const {x,y}=at(i);
+    if(symbol==='o') s.switches.push({x,y,i});
+    if(symbol==='A' || symbol==='B') s.gates.push({x:x-25,y:y-24,w:50,h:48,phase:symbol});
     if(symbol==='@') Object.assign(s.player,{x:x-12,y:y-12,dx:1,dy:0});
     if(symbol==='>') s.exit={x,y};
     if(symbol==='#') s.blocks.push({x:x-25,y:y-24,w:50,h:48});
@@ -79,7 +86,9 @@ function guards(s,hero) {
       }
     } else {
       const dir=e.type==='-'?'x':'y';
-      const radius=dir==='x'?116:100;
+      const radius=s.phaseRooms
+        ? dir==='x'?Math.min(116,e.cx-42,598-e.cx):Math.min(100,e.cy-64,361-e.cy)
+        : dir==='x'?116:100;
       e[dir]=e['c'+dir]+Math.sin(e.age*s.enemySpeed/radius)*radius;
     }
     if(distance(hero,e)<26) {
@@ -91,7 +100,7 @@ function guards(s,hero) {
   }
   // Beams mark the targeted lane for one second before they become solid.
   const gap=s.spawnEvery*3+55;
-  if(s.level>1 && s.clock%gap===0) {
+  if(!s.phaseRooms && s.level>1 && s.clock%gap===0) {
     const dir=Math.floor(s.clock/gap)%2?'x':'y';
     s.rays.push({dir,at:hero[dir],life:85});
     s.note='C3';
@@ -103,7 +112,7 @@ function guards(s,hero) {
 }
 
 export default withResonance('adventure',{
-  resolution:2, drag:true, keys:DEFAULT_KEYS, actionLabel:'冲刺',
+  resolution:2, drag:true, keys:{...DEFAULT_KEYS,h:'hint',H:'hint'}, actionLabel:'冲刺',
   hint:'方向键或拖动移动 · 空格冲刺穿过守卫 · 集齐水晶进入传送门',
   init({width:W,height:H},config={}) {
     const hp=clamp(Math.round(config.player?.hp||4),1,99);
@@ -113,6 +122,12 @@ export default withResonance('adventure',{
       enemySpeed:clamp(config.enemy?.speed||1.6,.3,6),
       coinSpeed:clamp(config.coin?.speed||1.2,.1,6),coinValue:config.scoring?.coin??5,
     };
+    if(isPhaseSet(config.phaseRooms)) {
+      s.phaseRooms=config.phaseRooms;
+      const view=islandView(config.diorama);
+      if (view) s.diorama=view;
+      s.flips=0;
+    }
     enterRoom(s);
     return s;
   },
@@ -120,13 +135,43 @@ export default withResonance('adventure',{
   spawnEntity(s) {
     s.enemies.push({...s.exit,type:'!',age:0,stun:0,dx:0,dy:0});
   },
+  project(s,x,y,z) {
+    return s.diorama && islandCamera(s.shot || s.diorama).point(x,y,z);
+  },
+  onScreenPointer(s,x,y,right,dragging) {
+    if (!s.diorama || right || (!dragging && y<56 && x>=420)) return this.onPointer(s,x,y,right,dragging);
+    const camera=islandCamera(s.diorama);
+    const [wx,wy]=camera.floor(x,y);
+    // Taps can land on a raised gem or door as well as the tile below it.
+    // Direct floor drags and precise cell-center taps retain their targets.
+    const dx=wx-64-Math.round((wx-64)/64)*64,dy=wy-90-Math.round((wy-90)/62)*62;
+    if (!dragging && Math.hypot(dx,dy)>8) {
+      for (const item of s.coins.length ? s.coins : [s.exit]) {
+        const door=item===s.exit;
+        const [u,v]=camera.point(item.x,item.y,door ? 28 : 23);
+        if (Math.hypot(x-u,y-v)<camera.scale*(door ? 21 : 13)) {
+          s.target={x:item.cx ?? item.x,y:item.cy ?? item.y};
+          return;
+        }
+      }
+    }
+    s.target={x:clamp(wx,42,598),y:clamp(wy,69,368)};
+  },
   onPointer(s,x,y,right,dragging) {
+    if(s.phaseRooms && !right && !dragging && x>=420 && x<=470 && y<52) {
+      s.showPath=!s.showPath; s.target=null; return;
+    }
     if(right || (!dragging && x>470 && y<56)) s.trigger=true;
     else s.target={x,y};
   },
   update(s,input) {
     if(s.over) return;
     const p=s.player;
+    if(s.phaseRooms) {
+      if(input.hint && !s.hintHeld) s.showPath=!s.showPath;
+      s.hintHeld=!!input.hint;
+      if(s.showPath) updateGuide(s);
+    }
     let dx=Number(!!input.right)-Number(!!input.left),dy=Number(!!input.down)-Number(!!input.up);
     if(!s.frame && !s.target && !dx && !dy && !input.shoot && !s.trigger) return;
     s.frame++; s.clock++;
@@ -147,10 +192,20 @@ export default withResonance('adventure',{
       const last=p[axis];
       p[axis]+=p['d'+axis]*speed;
       p[axis]=axis==='x'?clamp(p.x,30,586):clamp(p.y,57,356);
-      if(s.blocks.some(b=>hit(p,b))) p[axis]=last;
+      if(s.blocks.some(b=>hit(p,b)) || s.gates?.some(g=>g.phase!==s.phase && hit(p,g))) p[axis]=last;
     }
     if(s.target && d<=speed) s.target=null;
     const hero={x:p.x+12,y:p.y+12};
+    if(s.phaseRooms) {
+      if(s.wave) s.wave--;
+      if(s.pad && (Math.abs(s.pad.x-hero.x)>=32 || Math.abs(s.pad.y-hero.y)>=31)) s.pad=null;
+      const pad=s.switches.find(t=>Math.abs(t.x-hero.x)<=24 && Math.abs(t.y-hero.y)<=24);
+      if(pad && !s.pad) {
+        s.pad=pad; s.flips++; s.phase=s.phase==='A'?'B':'A';
+        s.wave=s.reducedMotion?0:26; s.origin=pad; s.sound='onPickup';
+        if(!s.reducedMotion) sparks(s,pad.x,pad.y,phaseTint[s.phase],16);
+      }
+    }
     guards(s,hero);
     if(s.over) return;
     for(const coin of s.coins) {
@@ -164,13 +219,18 @@ export default withResonance('adventure',{
     s.coins=s.coins.filter(coin=>!coin.dead);
     if(!s.coins.length && distance(hero,s.exit)<29) {
       s.score+=25+s.level*5;
-      if(s.level===chambers.length) s.solved=s.won=s.over=true;
+      if(s.level===(s.phaseRooms || chambers).length) s.solved=s.won=s.over=true;
       else { s.level++; p.hp=Math.min(p.hp+1,s.maxHp); enterRoom(s); s.sound='onWin'; }
     }
   },
   render(s,c,tr=v=>v) {
-    const color=colors[s.level-1];
+    if(s.diorama) return drawIsland(s,c,tr);
+    const color=s.phaseRooms ? phaseTint[s.phase] : colors[s.level-1];
     temple(c,s,color);
+    if(s.phaseRooms) {
+      drawPhase(c,s,color);
+      if(s.showPath && s.guideKey && s.trail) drawGuide(c,s);
+    }
     const {x,y}=s.exit,open=!s.coins.length;
     glow(c,x,y,52,color+(open?'cc':'37'));
     for(let i=0;i<3;i++) {
@@ -222,9 +282,14 @@ export default withResonance('adventure',{
     }
     c.restore();
     drawFx(c,s);
-    meters(c,s,'0'+s.level+'   /   '+tr(s.name)+'     ◆ '+(s.total-s.coins.length)+' / '+s.total,
+    const heading=s.phaseRooms ? s.level+'/'+s.phaseRooms.length+'   '+(s.phase==='A'?'▲ ':'◆ ')+tr(s.phase==='A'?'琥珀':'潮汐') : '0'+s.level+'   /   '+tr(s.name);
+    meters(c,s,heading+'     ◆ '+(s.total-s.coins.length)+' / '+s.total,
       tr('冲刺')+'   '+(s.cooldown?Math.ceil(s.cooldown/6)/10+' s':'✓'),1-s.cooldown/62,color);
-    banner(c,s,tr,!s.frame?tr('集齐水晶打开传送门 · 冲刺可击晕守卫'):null);
+    if(s.phaseRooms) {
+      disc(c,447,27,13,s.showPath?color:'#274053');
+      label(c,'?',447,27,16,s.showPath?'#101a26':'#e5f8ff');
+    }
+    banner(c,s,tr,!s.frame?tr(s.phaseRooms?'踩换相台切换门 · 集齐水晶进入出口':'集齐水晶打开传送门 · 冲刺可击晕守卫'):null);
   },
 });
 
@@ -260,4 +325,88 @@ function temple(c,s,accent) {
     }
   }
   for(let i=0;i<35;i++) disc(c,32+i*131%570,58+(i*157+s.frame*.22)%309,i%2+1,accent+'75');
+}
+
+const phaseTint={A:'#ffa44c',B:'#53e8fc'};
+
+function drawPhase(c,s,color) {
+  c.save();
+  for(const pad of s.switches) {
+    c.save(); c.translate(pad.x,pad.y);
+    const pulse=s.reducedMotion?0:Math.sin(s.clock*.06);
+    glow(c,0,0,39,color+'90');
+    disc(c,0,4,24,'#0c1825');
+    disc(c,0,0,22,'#152e40');
+    for(const phase of ['A','B']) {
+      c.rotate(Math.PI);
+      const tint=phaseTint[phase];
+      c.beginPath(); c.arc(0,0,19+pulse,.18,2.82);
+      c.strokeStyle=tint; c.lineWidth=3; c.stroke();
+      poly(c,tint,20,0,13,7,24,8);
+    }
+    poly(c,phaseTint.A,0,-12,10,-2,-10,-2);
+    poly(c,phaseTint.B,0,12,10,2,-10,2);
+    c.restore();
+  }
+  for(const g of s.gates) {
+    const tint=phaseTint[g.phase], open=s.phase===g.phase;
+    c.save(); c.translate(g.x+25,g.y+24);
+    glow(c,0,0,42,tint+(open?'50':'a0'));
+    panel(c,-26,-25,52,50,open?tint+'21':'#101622',7);
+    if(!open) {
+      panel(c,-22,-21,44,42,tint+'48',4);
+      for(let i=-16;i<=16;i+=8) panel(c,i-1,-19,3,38,tint+'b0',1);
+      disc(c,0,0,14,'#0d1722');
+    }
+    for(const side of [-1,1]) {
+      const x=side*23;
+      panel(c,x-3,-23,6,46,tint,2);
+      panel(c,x-1,-22,2,42,'#fffee9',1);
+      for(const y of [-22,22]) panel(c,side*19-7,y-2,14,4,tint,2);
+    }
+    if(open) c.globalAlpha=.52;
+    if(g.phase==='A') poly(c,tint,0,-10,10,7,-10,7);
+    else poly(c,tint,0,-10,9,0,0,10,-9,0);
+    c.restore();
+  }
+  if(s.wave) {
+    c.globalAlpha=s.wave/26;
+    c.beginPath(); c.arc(s.origin.x,s.origin.y,18+(26-s.wave)*6,0,Math.PI*2);
+    c.strokeStyle=color; c.lineWidth=3; c.stroke();
+  }
+  c.restore();
+}
+
+// Replan only on a tile, switch or pickup change. The guide is a hint about
+// topology, so a nearby patrol can still force the player to move or dash.
+function updateGuide(s) {
+  const col=clamp(Math.round((s.player.x+12-64)/64),0,8);
+  const row=clamp(Math.round((s.player.y+12-90)/62),0,4);
+  const cell=col+9*row;
+  const key=[cell,s.phase,s.coins.length,s.pad?.i].join('/');
+  if(s.guideKey===key) return;
+  const rows=s.phaseRooms[s.level-1];
+  const entering=rows[row][col]==='o' && !s.pad;
+  const phase=entering ? s.phase==='A'?'B':'A' : s.phase;
+  const solution=solveRoom(rows,{cell,phase,crystals:s.coins.map(coin=>coin.phase)});
+  s.guideKey=key;
+  // Stop at the next objective rather than drawing opposite arrows over
+  // each other when the player must backtrack through the same corridor.
+  const stop=solution.path?.findIndex(({cell},i)=>i>0 &&
+    (rows[Math.floor(cell/9)][cell%9]==='o' || s.coins.some(coin=>coin.phase===cell)));
+  s.trail=solution.path?.slice(0,stop>0 ? Math.min(stop+1,7) : 7);
+}
+
+function drawGuide(c,s) {
+  for(let i=1;i<s.trail.length;i++) {
+    const a=at(s.trail[i-1].cell),b=at(s.trail[i].cell);
+    c.save();
+    c.translate((a.x+b.x)/2,(a.y+b.y)/2);
+    c.rotate(Math.atan2(b.y-a.y,b.x-a.x));
+    c.globalAlpha=1-i*.085;
+    const color=phaseTint[s.trail[i-1].phase];
+    disc(c,0,0,10,'#0a1525cc');
+    poly(c,color,-5,-6,0,-6,6,0,0,6,-5,6,1,0);
+    c.restore();
+  }
 }

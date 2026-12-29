@@ -54,21 +54,29 @@ function FeedbackPreview({rule,muted,reducedMotion}) {
 
 export function RuleControls({genre,rule,change,muted,reducedMotion}) {
   const tr=useI18n();
-  const fields=resonanceEvents[genre];
-  return <>
+  function sequence(key,title) {
+    const chain=rule[key];
+    return <>
       <div className="weave-row">
-        <strong>{tr('动作连锁')}</strong>
-        <button type="button" disabled={rule.chain.length>=4}
-          onClick={()=>change({chain:[...rule.chain,rule.chain.at(-1)]})}>＋</button>
-        <button type="button" disabled={rule.chain.length===1}
-          onClick={()=>change({chain:rule.chain.slice(0,-1)})}>−</button>
+        <strong>{tr(title)}</strong>
+        <button type="button" disabled={chain.length>=4} onClick={()=>change({[key]:[...chain,chain.at(-1)]})}>＋</button>
+        <button type="button" disabled={chain.length===1} onClick={()=>change({[key]:chain.slice(0,-1)})}>−</button>
       </div>
       <div className="relay-sequence">
-        {rule.chain.map((event,i)=><select key={i} value={event} aria-label={tr('动作连锁')+' '+(i+1)}
-          onChange={e=>change({chain:rule.chain.map((key,j)=>i===j?e.target.value:key)})}>
-          {Object.entries(fields).map(([key,name])=><option key={key} value={key}>{tr(name)}</option>)}
+        {chain.map((event,i)=><select key={i} value={event} aria-label={tr(title)+' '+(i+1)}
+          onChange={e=>change({[key]:chain.map((v,j)=>i===j?e.target.value:v)})}>
+          {Object.entries(resonanceEvents[genre]).map(([value,name])=><option key={value} value={value}>{tr(name)}</option>)}
         </select>)}
       </div>
+    </>;
+  }
+  return <>
+      {sequence('chain','动作连锁')}
+      {rule.returnChain ? <>
+        {sequence('returnChain','重访连锁')}
+        <button type="button" onClick={()=>change({returnChain:[...rule.chain]})}>{tr('复制首访动作')}</button>
+      </> :
+        <button type="button" onClick={()=>change({returnChain:[...rule.chain]})}>＋ {tr('重访连锁')}</button>}
       <label className="weave-row">{tr('限时')}
         <input type="range" min="1" max="8" value={rule.span} onChange={e=>change({span:Number(e.target.value)})}/>
         <b>{rule.span}s</b>
@@ -92,6 +100,7 @@ export function RuleSummary({genre,rule}) {
     <strong style={{color:resonanceColors[rule.color]}}>
       {rule.chain.map(key=>tr(resonanceEvents[genre][key])).join(' → ')} · {rule.span}s
     </strong>
+    {rule.returnChain && <strong>{tr('重访连锁')} · {rule.returnChain.map(key=>tr(resonanceEvents[genre][key])).join(' → ')}</strong>}
     <span>{tr('首次奖励')} · {tr(resonanceFields.gift[rule.gift])}　{tr('重访奖励')} · {tr(resonanceFields.gift[rule.returnGift])}</span>
     <small>{tr(colors[rule.color])} · {tr(resonanceFields.motion[rule.motion])} · {tr(resonanceFields.cue[rule.cue])}</small>
   </div>;
