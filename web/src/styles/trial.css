@@ -148,3 +148,13 @@
   .opening-replay .round-picker button {font-size:12px;padding:7px 9px}
   .opening-replay .round-picker:not(.replay-switch):has(button:only-child) {display:none}
 }
+.branch-replay .replay-switch button {border-color:var(--cue);color:var(--cue)}
+.branch-replay .replay-switch button[aria-pressed=true] {background:var(--cue);color:#161310}
+.branch-replay .gp-combo {padding:10px 6px;text-align:center;font-size:13px;color:var(--lane);overflow-wrap:anywhere}
+.branch-replay article button[aria-pressed=true] {border-color:var(--lane);background:#ffffff12}
+@media(max-width:560px) {
+  .branch-replay .gp-combo {font-size:11px}
+  .branch-replay .trial-time {justify-content:space-between}
+  .branch-replay .trial-actions {gap:5px}
+  .branch-replay .trial-actions button {padding:8px;font-size:12px}
+}

@@ -204,7 +204,7 @@ export function play(genre,title,id,settings) {
   field=setupPlayfield(canvas,engine,engine.resolution ? undefined : {width:W,height:H});
   unbind?.();
   unbind=bindGamePointer(canvas,engine,(...args)=>{
-    if(mode==='running') engine.onPointer?.(state,...args);
+    if(mode==='running') (engine.onScreenPointer ?? engine.onPointer)?.call(engine,state,...args);
   });
   race=settings;
   scoreKey='genplay.best.'+game+(game==='racing'?'.'+(race?.lanes??3)+'.'+(race?.speed??100):'');

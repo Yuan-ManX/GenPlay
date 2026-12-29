@@ -1,0 +1,94 @@
+.motion-panel { max-width:940px; margin:auto; }
+.motion-heading,.gp-motion-summary,.gp-motion-evidence { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+.motion-heading { gap:10px; margin-bottom:15px; }
+.motion-heading h3 { font-size:17px; margin:0 auto 0 0; }
+.motion-panel>p,.gp-motion-summary,.gp-motion-evidence { font-size:12px; color:var(--text-dim); }
+.motion-panel>p { margin:14px 0; }
+.gp-motion-summary i { width:10px; height:10px; border-radius:50%; }
+.gp-motion-evidence { margin-block:6px; font-variant-numeric:tabular-nums; }
+.gp-motion-evidence span { white-space:nowrap; }
+.gp-plan li:has(.gp-motion) { grid-template-columns:21px 1fr; }
+.gp-plan li:has(.gp-motion)>div { grid-column:1/-1; min-width:0; }
+.gp-plan li:has(.gp-motion)>small,.gp-plan li:has(.gp-motion)>.gp-plan-number { display:none; }
+.gp-plan form:has(.gp-motion) { min-width:0; }
+.gp-motion {
+  container:motion / inline-size;
+  --ch0:#ffa352; --ch1:#84cfff; --ch2:#5de1bc; --ch3:#ff91b3;
+  width:100%; min-width:0; border-radius:14px; overflow:hidden; border:1px solid #ffffff1f;
+  background:#1b1b1e; color:#f6f4ed; font:500 13px/1.4 system-ui,sans-serif;
+}
+.gp-motion button,.gp-motion .motion-row select {
+  display:flex; align-items:center; justify-content:center; color:#dedbd7; font:inherit; font-size:12px;
+  border:1px solid #ffffff14; border-radius:7px; margin:0; background:#ffffff08;
+  width:auto; min-width:0; padding:6px 9px; min-height:31px; cursor:pointer;
+}
+.gp-motion button:hover:enabled { color:white; background-color:#ffffff17; }
+.gp-motion button:disabled { opacity:.46; cursor:default; }
+.gp-motion :focus-visible { outline:2px solid var(--brand); outline-offset:1px; }
+.gp-motion .motion-row select { background:#26262a; flex:1; max-width:52%; }
+.motion-modes,.motion-transport,.motion-palette,.motion-row { display:flex; align-items:center; gap:6px; }
+.motion-modes { padding:7px; background:#111113; border-bottom:1px solid #ffffff12; }
+.gp-motion .motion-modes button { flex:1; border:0; background:none; color:#b6b4b8; }
+.gp-motion .motion-modes button[aria-pressed=true] { color:#ffb16f; background:#ff832326; }
+.motion-grid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(270px,1fr); }
+.motion-scene { position:relative; display:grid; background:#0f1016; }
+.motion-stage {
+  position:relative; display:grid; place-items:center; overflow:hidden; min-width:0;
+  background-image:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--tint) 11%,transparent),transparent 68%),
+    radial-gradient(#fff2 .7px,transparent 1px),radial-gradient(ellipse at 50% 95%,#232332,#0e0e13 78%);
+  background-size:100%,18px 18px,100%; background-position:center;
+}
+.motion-stage:before,.motion-stage:after { content:""; position:absolute; background:#ffffff0c; }
+.motion-stage:before { height:1px; width:100%; }
+.motion-stage:after { height:100%; width:1px; }
+.motion-stage canvas { display:block; width:100%; height:100%; max-height:375px; object-fit:contain; position:relative; z-index:1; }
+.motion-cross { position:absolute; color:#ffffff65; font-size:15px; }
+.motion-cross:first-of-type { top:9px; left:12px; }
+.motion-cross:last-of-type { bottom:9px; right:12px; }
+.motion-palette { position:absolute; z-index:2; left:50%; transform:translateX(-50%); bottom:13px; padding:5px 9px; gap:10px;
+  border-radius:20px; border:1px solid #ffffff20; background:#0d0c10d9; }
+.gp-motion .motion-palette button {
+  padding:0; min-height:20px; width:20px; border-radius:50%; border:2px solid #121115;
+  background:var(--swatch); box-shadow:0 0 0 1px transparent;
+}
+.gp-motion .motion-palette button:hover:enabled { background:var(--swatch); }
+.gp-motion .motion-palette button[aria-pressed=true] { box-shadow:0 0 0 1.5px #fff; }
+.motion-inspector { min-width:0; padding:16px; }
+.gp-motion .motion-transport button { height:30px; width:32px; padding:0; font-size:17px; }
+.gp-motion .motion-transport .motion-play { background:var(--brand); color:#201407; font-weight:800; font-size:14px; }
+.gp-motion .motion-transport .motion-play:hover { background:#ff9c4b; color:#171513; }
+.gp-motion output { white-space:nowrap; text-align:right; font:500 12px/1.25 ui-monospace,monospace; }
+.motion-transport output { margin-right:auto; }
+.motion-track {
+  height:72px; margin:14px 9px; position:relative; cursor:crosshair; touch-action:none; user-select:none;
+  background:repeating-linear-gradient(to right,#ffffff10 0 1px, transparent 1px 10%),#111115;
+  border-block:1px solid #ffffff1a;
+}
+.motion-track svg { width:100%; height:calc(100% - 22px); border-bottom:1px solid #ffffff15; }
+.motion-cursor { pointer-events:none; position:absolute; width:1px; height:100%; background:#ffede0; top:0; }
+.motion-cursor:before { content:""; position:absolute; top:-3px; left:-3px; width:7px; height:7px; background:#ffede0; clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%); }
+.gp-motion .motion-track button { position:absolute; bottom:0; width:20px; height:21px; min-height:0; padding:0; transform:translateX(-50%); background:none; border:0; cursor:ew-resize; }
+.gp-motion .motion-track button:after { content:""; width:9px; height:9px; transform:rotate(45deg); background:#b3afb5; border:1px solid #141214; }
+.gp-motion .motion-track button:is([aria-pressed=true],:hover):after { background:var(--brand); outline:1px solid #ffb572; }
+.motion-row { justify-content:space-between; margin-bottom:12px; }
+.gp-motion .motion-inspector label { display:grid; min-height:32px; margin:0; grid-template-columns:minmax(56px,22%) 1fr 46px;
+  align-items:center; gap:6px; color:#d4d1d5; font-size:12px; }
+.gp-motion .motion-inspector label span { color:var(--channel,inherit); }
+.gp-motion .motion-inspector input[type=range] { display:block; margin:0; padding:0; width:100%; min-width:0; height:16px;
+  appearance:auto; background:none; border:0; cursor:pointer; accent-color:var(--channel,#c2bec4); }
+@container motion (max-width:587px) {
+  .motion-grid { grid-template-columns:minmax(0,1fr); }
+  .motion-stage canvas { max-height:220px; }
+  .motion-palette { bottom:6px; gap:7px; padding:3px 7px; }
+  .motion-inspector { padding:10px; }
+  .motion-modes { gap:2px; padding:4px; }
+  .gp-motion .motion-modes button { padding:5px 2px; font-size:11px; overflow-wrap:anywhere; }
+  .gp-motion .motion-inspector label { min-height:27px; }
+  .motion-track { margin-block:10px; height:56px; }
+}
+@container motion (max-width:316px) {
+  .motion-scene { padding-bottom:24px; }
+  .motion-row { flex-wrap:wrap; }
+  .gp-motion .motion-row select { max-width:100%; min-width:82px; }
+  .gp-motion .motion-inspector label { gap:3px; }
+}
