@@ -1,3 +1,5 @@
+import { RoomEvidence } from './RoomEditor.jsx';
+import { MotionEvidence } from './MotionEditor.jsx';
 import { resonanceEvents } from '../gameplay/resonance.js';
 import { useI18n } from '../i18n/Language.jsx';
 import { useState } from 'react';
@@ -64,6 +66,8 @@ export default function PlayEvidence({ check, onPlanChange }) {
       <span>{tr('试跑触发')} {trial.matched}/3 → {option.matched}/3</span>
       {onPlanChange && <button type="button" onClick={onPlanChange}>{tr('预览建议分支')}</button>}
     </div>}
+    <RoomEvidence guide={check.guide}/>
+    <MotionEvidence report={check.companion}/>
     <RuleHits rows={check.ruleHits}/>
     <ReturnReport rounds={check.returnTrial}/>
     {routes && <p>{tr("航路试演 ·")} {routes.reached}/{routes.total} {tr("次按预期归港")}</p>}
@@ -73,6 +77,8 @@ export default function PlayEvidence({ check, onPlanChange }) {
     <div aria-live="polite">
       {error && <p>{error}</p>}
       {repeat?.resonance && <p>{tr('复测')} · {tr('固定输入触发规则')} × {repeat.resonance.hits} · {tr('独立试跑')} {repeat.resonance.matched}/3 {repeat.resonance.returnMatched!=null && <>· {tr('模拟重访')} {repeat.resonance.returnMatched}/3</>}</p>}
+      <RoomEvidence guide={repeat?.guide}/>
+      <MotionEvidence report={repeat?.companion}/>
       <RuleHits rows={repeat?.ruleHits}/>
       <ReturnReport rounds={repeat?.returnTrial}/>
       {repeat && <p>{repeat.issues?.length ? repeat.issues.join('，') : tr("本次复测未发现运行异常")}</p>}
