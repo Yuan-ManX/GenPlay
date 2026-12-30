@@ -23,7 +23,7 @@ const TOOL_ACTION_LABELS = {
   save_game: '保存', creation_plan: '创作计划', update_basic_info: '修改基本信息',
   export_game: '导出', screenshot_game: '截图', game_analytics: '分析数据',
   version_history: '版本管理', edit_config_field: '修改字段', edit_script: '生成脚本',
-  manage_npc: '管理 NPC', manage_asset: '管理资源', play_test: '自动试玩', study_opening:'开局调优', study_branch:'实玩分支', animate_companion:'动态伙伴', design_rooms:'双相遗迹', compare_feel: '一局三变',
+  manage_npc: '管理 NPC', manage_asset: '管理资源', play_test: '自动试玩', study_opening:'开局调优', study_branch:'实玩分支', animate_companion:'动态伙伴', design_rooms:'双相遗迹', design_landing:'落点工坊', design_board:'关卡工坊', design_sprint:'飞驰赛道', compare_feel: '一局三变',
   ai_suggest: '智能建议', manage_achievements: '管理成就', manage_scenes: '管理场景',
   manage_leaderboard: '管理排行榜', translate_game: '翻译', balance_game: '平衡数值',
   manage_audio: '管理音频', generate_story: '生成剧情', profile_game: '性能分析',

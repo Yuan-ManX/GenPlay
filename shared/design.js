@@ -1,3 +1,5 @@
+import { landingFields } from './landing.js';
+import { trackSchema } from './sprintDesign.js';
 import { roomsSchema, roomRequest, viewSchema } from './phaseRooms.js';
 import { companionSchema, motionRequest } from './companion.js';
 import { extraTuning } from './opening.js';
@@ -23,7 +25,16 @@ export const weaveRuleSchema = record({
   motion:choice(Object.keys(weaveMotion)),
 },['when','then']);
 
+export const boardSchema=record({
+  kind:choice(['snake','breakout']),skin:choice(['jade','ember','dusk']),
+  gateX:integer(0,23),gateY:integer(0,15),radius:integer(1,3),catchCol:integer(0,9),
+  rows:{type:'array',minItems:5,maxItems:16,items:{type:'string',minLength:10,maxLength:24},
+    description:'Snake 16x24: . open, # stone, * lotus (4-12). Gate pair per axis at gateX and gateY. Breakout 5x10: . empty, # brick, * core (3-8), + relay, X armor. Set radius and catchCol. Coordinates start at zero.'},
+},['kind','skin','rows']);
+
 export const designActions = {
+  design_board:record({board:boardSchema},['board']),
+  design_sprint:record({track:trackSchema},['track']),
   create_game:record({name, genre:choice(listGenres().map(g=>g.key)),
     description:{type:'string',maxLength:500},resonance:resonanceSchema},['genre','description']),
   forge_resonance:record(resonanceSchema.properties),
@@ -40,11 +51,13 @@ export const designActions = {
   play_test:record({duration:integer(1,30),seed}),
 };
 
+// Landing edits can only come from a replay study, never a freeform brief.
+export const landingAction=record(landingFields,['platform','extend','checkpoint']);
 export const designSchema = record(designActions);
 export const briefSchema = record({...designActions,animate_companion:motionRequest,design_rooms:roomRequest});
 
 // Only a complete, unstarted design can be reproduced in a private playfield.
-const previewActions=new Set(['create_game','weave_world','forge_resonance','apply_style_theme','tweak_params','design_rooms','animate_companion','play_test']);
+const previewActions=new Set(['design_landing','design_board','design_sprint','create_game','weave_world','forge_resonance','apply_style_theme','tweak_params','design_rooms','animate_companion','play_test']);
 export function canRehearse(plan) {
   return plan?.status==='ready' && plan.steps.length>1 &&
     plan.steps.at(-1).action?.name==='play_test' &&
