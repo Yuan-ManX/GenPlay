@@ -1,3 +1,4 @@
+import { landingParams } from '../../shared/landing.js';
 import { projectPlan } from './planRehearsal.js';
 import { canRehearse, designActions } from '../../shared/design.js';
 import { arrangeRooms, roomDraft } from '../../shared/phaseRooms.js';
@@ -53,13 +54,21 @@ function splitSteps(text) {
 function landingBrief(prompt) {
   if (['从实玩修复落点','repair landing from replays','リプレイから着地を調整',
     '리플레이로 착지 조정','ajustar aterrizaje con repeticiones'].includes(prompt)) return {};
+  const timed=prompt.match(/^(?:调整|修复)第([一二三123])关第(\d+)个?(移动平台|易碎平台|弹簧|落点)$/)
+    || prompt.match(/^repair stage ([123]) (lift|crumble|spring|landing) (\d+)$/);
+  if(timed) {
+    const zh=prompt.endsWith('点') || /[台簧]$/.test(prompt);
+    const kind=timed[zh?3:2];
+    return {stage:Number(timed[1]) || '一二三'.indexOf(timed[1])+1,platform:Number(timed[zh?2:3]),
+      mechanic:({移动平台:'lift',易碎平台:'crumble',弹簧:'spring',落点:'width',landing:'width'})[kind] || kind};
+  }
   const zh=prompt.match(/^(?:保留第一跳[，, ]*)?(?:只)?(?:修复|调整|加宽)第([一二三四五六七八九]|\d+)个?落点([，, ]*(?:加|添加)检查点)?$/);
   const en=prompt.match(/^repair landing (\d+)( with checkpoint)?$/);
   const match=zh || en;
   if (!match) return null;
   const platform=Number(match[1]) || '一二三四五六七八九'.indexOf(match[1])+1;
   if(prompt.startsWith('保留第一跳') && platform===1) return {conflict:true};
-  return {platform,...(match[2] && {checkpoint:true})};
+  return {platform,stage:1,mechanic:'width',...(match[2] && {checkpoint:true})};
 }
 
 function boardBrief(text) {
@@ -309,8 +318,7 @@ export async function proposeStudy(agent,{sessionId,emit,signal},result) {
   if (error) return {error};
   const plan={id:randomUUID(),revision:randomUUID(),status:'ready',steps,...(branch ? {branch} : opening ? {opening} : {})};
   if (landing) {
-    const {platform,extend,checkpoint}=landing;
-    const action={name:'design_landing',params:{platform,extend,checkpoint}};
+    const action={name:'design_landing',params:landingParams(landing)};
     const {problem}=designAction(agent,action,0);
     if(problem) return {error:problem};
     steps.unshift({text:toolLabel(action.name),status:'pending',action});
@@ -417,8 +425,7 @@ export async function runCreationPlan(agent, request) {
       if (landing) {
         const choice=group.landings?.[patch.landing];
         if (!Number.isInteger(patch.landing) || !choice) return finish('录制已更新，请重新查看回放。');
-        const {platform,extend,checkpoint}=choice;
-        Object.assign(landing,{platform,extend,checkpoint});
+        Object.assign(landing,landingParams(choice));
       } else if (patch.pace!==undefined) layout.pace=patch.pace;
     }
     const result=command==='landing'

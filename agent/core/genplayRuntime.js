@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { creationRule } from '../../shared/campaignDesign.js';
+import { paceSummary } from '../../shared/layoutPace.js';
 import { catalogName, toolScope } from './toolScope.js';
 import { runAction, runSession } from './agentKernel.js';
 import { fieldError } from './actionContract.js';
@@ -22,6 +23,10 @@ const workflow = [
   'When asked to evolve a rule from recorded play use study_branch. The first visit uses chain, already lit stages use returnChain. Only trials describe recorded inputs replayed in a new branch. A return is a rehearsal, never evidence of a human visit. Distinguish separate simulation results. Show a draft for confirmation.',
   'If a draft returns correctable, retry that same tool once with corrected fields. Keep the original game and intent.',
   'For 3D Phase Ruins use design_rooms with view.sky dusk, tide or frost. A view alone edits the current map. For guard balancing use tunePatrols on the current map. Report only measured changes and the prior failure frame.',
+  'With fromReplay, choose pace shorter or longer only when requested and listed for the current recording. meanFrames is the mean full automated run length at 60 fps. It does not measure player time or difficulty.',
+  'Use design_landing only for verified stage and island combinations. Match mechanic (lift phase, crumble hold, spring strength, or width) and value when specified. An extra checkpoint must be explicitly requested. If no match, ask to record the missed jump.',
+  'Use design_board for snake or breakout layouts, gate crossings and chain reactions. Use fromReplay for measured changes. Report actual recorded outcomes separately from successful automatic routes. Wait for review.',
+  'Use design_sprint for a three-stage racing course. Use fresh for new works and fromReplay only on measured races. Distinguish a recorded input window from the three independent full-course trials. Never claim a player finished if only a trial passed.',
   'Use design_rooms for playable adventure maps. The guide is an independent pointer run. A legal route can still lose to a guard. If a local correction succeeded, mention the exact tileFix in the draft. Do not apply drafts automatically.',
   'For animated companions use animate_companion. To change one reaction, pass its event and clip. A proposal is not a saved game. Only play_test reports actual simulation triggers.',
   'Use study_opening for early pacing or time to first interaction. base and validation are simulated. Only replay contains outcomes of recorded controls. When asked about recorded play set requireReplay=true. Mention regressions, and do not claim that the creator played a proposed setting. Report both seeds and losses. Present a validated change for review only. If choice is null keep the original.',
@@ -50,6 +55,12 @@ function observation(result) {
     ok, error, summary, correctable:result.correctable, gameId: game?.id || gameId, name: game?.name, genre: game?.genre,
     games: games?.map?.(({ id, name, genre }) => ({ id, name, genre })),
     guide:routeSummary(result.guide),tileFix:result.tileFix,patrol:result.patrol,
+    landing:result.landing && {platform:result.landing.platform,stage:result.landing.stage,mechanic:result.landing.mechanic,value:result.landing.value,added:result.landing.added,
+      addFlag:result.landing.addFlag,rescued:result.landing.rescued,trials:result.landing.trials},
+    boardDraft:result.boardDraft && {kind:result.boardDraft.board.kind,trials:result.boardDraft.trials,
+      pace:result.boardDraft.pace,meanFrames:result.boardDraft.meanFrames,candidates:result.boardDraft.count,runs:result.boardDraft.runs,changed:result.boardDraft.tiles?.length},
+    sprint:result.sprint && {trials:result.sprint.trials,perfect:result.sprint.proof?.perfect,
+      pace:result.sprint.pace,meanFrames:result.sprint.meanFrames,candidates:result.sprint.count,changedRows:result.sprint.changedRows,beat:result.sprint.track.beat},
     companion:result.companion, motion:result.motion && {palette:result.motion.palette,states:Object.keys(result.motion.clips)},
     branch:result.branch, opening:result.opening, issues, diagnostics, score, duration, seed:result.seed, frames, firstScoreFrame:result.firstScoreFrame, hint, outcome: result.outcome, shareLink, diffs, suggestions,
     description, concepts, sections, config: game?.config, verification,
@@ -85,7 +96,7 @@ export function createGenPlayTurn(agent, { sessionId, context, emit, focusGameId
     if (name==='create_game' && !args.resonance && context?.chatMessage) {
       args.resonance=creationRule(args.genre,context.chatMessage);
     }
-    if (tool?.parameters?.properties?.gameId && !args.gameId && state.lastGameId) args.gameId = state.lastGameId;
+    if (tool?.parameters?.properties?.gameId && !args.gameId && state.lastGameId && !(tool.reviewCreate && args.fresh)) args.gameId = state.lastGameId;
     if (remix && MODIFYING_TOOLS.has(name) && args.gameId === remix.source) args.gameId = remix.copy;
     delete args.sessionId;
     if (name === 'compare_feel') delete args.recording;
@@ -220,18 +231,32 @@ export async function runOnlineTurn(agent, request) {
   const turn = createGenPlayTurn(agent,request);
   const { state } = turn;
   const messages = conversation(systemPrompt,history,message,turn.previousTrial);
+  const tools = agent.tools.describe();
+  const scope = toolScope(tools,request);
   // Give the planner only the playable choices for the selected revision.
   // Frame data and recordings stay out of the catalog.
-  if (request.focusVersion && /录制|实玩|回放|replay|recorded|リプレイ|리플레이|repetici/i.test(message)) {
+  if (request.focusVersion && /落点|弹簧|平台|着地|착지|aterrizaje|landing|lift|spring|crumble|录制|实玩|回放|replay|recorded|リプレイ|리플레이|repetici/i.test(message)) {
     const group=agent.memory.getReplay?.(request.sessionId,request.focusGameId,request.focusVersion);
+    if (group?.landings?.length) {
+      scope.include('design_landing');
+      const options=group.landings.map(({stage,platform,mechanic,value,extend,checkpoint,added,addFlag,rescued})=>
+        ({stage,platform,mechanic,value,extend,checkpoint,added,addFlag,rescued}));
+      messages[0].content+='\n[Verified design_landing options] '+JSON.stringify(options);
+    }
+    if (group?.boardStudy) {
+      scope.include('design_board');
+      messages[0].content+='\n[Available design_board options with fromReplay] '+JSON.stringify(paceSummary(group.boardStudy));
+    }
+    if (group?.sprint) {
+      scope.include('design_sprint');
+      messages[0].content+='\n[Available design_sprint options with fromReplay] '+JSON.stringify(paceSummary(group.sprint));
+    }
     if (group?.branches?.length) {
       const options=group.branches.map(({rule},i)=>({option:i+1,chain:rule.chain,returnChain:rule.returnChain,
         gift:rule.gift,returnGift:rule.returnGift}));
       messages[0].content+='\n[Available study_branch options for current game] '+JSON.stringify(options);
     }
   }
-  const tools = agent.tools.describe();
-  const scope = toolScope(tools,request);
   const requiresReview=name=>agent.tools.get(name)?.requiresReview===true;
   const reviewPending=()=>state.toolResults.some(t=>requiresReview(t.tool) && !t.result.correctable);
   const executed = new Set();
@@ -264,7 +289,7 @@ export async function runOnlineTurn(agent, request) {
         // batches a speculative edit *before* the study.
         const review=calls.findIndex(c=>requiresReview(c.name));
         if (review>=0) {
-          const creation=calls[review].name!=='study_branch' && calls.slice(0,review).find(c=>newWork.has(c.name));
+          const creation=!['study_branch','design_landing','design_sprint','design_board'].includes(calls[review].name) && calls.slice(0,review).find(c=>newWork.has(c.name));
           // A new work must exist before a study can bind to it.
           calls=creation ? [creation,calls[review]] : [calls[review]];
         }
