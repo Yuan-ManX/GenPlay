@@ -14,6 +14,7 @@ function FeedbackPreview({rule,muted,reducedMotion}) {
   const canvas=useRef(null);
   const audio=useRef(null);
   const raf=useRef(null);
+  const cueTimer=useRef(null);
   function draw(frame) {
     const c=canvas.current.getContext('2d');
     c.clearRect(0,0,152,120);
@@ -25,22 +26,27 @@ function FeedbackPreview({rule,muted,reducedMotion}) {
   }
   useEffect(()=>{
     draw(12);
-    return ()=>cancelAnimationFrame(raf.current);
-  },[rule]);
+    return ()=>{
+      cancelAnimationFrame(raf.current);
+      clearTimeout(cueTimer.current);
+    };
+  },[rule,muted,reducedMotion]);
   useEffect(()=>()=>audio.current?.dispose(),[]);
   function preview() {
+    clearTimeout(cueTimer.current);
     if(!muted && rule.cue!=='silent') {
       audio.current??=createAudioRuntime();
       audio.current.unlock();
-      audio.current.playSfx(rule.cue);
+      cueTimer.current=setTimeout(()=>audio.current?.playSfx(rule.cue),(rule.cueDelay || 0)*1000/60);
     }
     if(reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     cancelAnimationFrame(raf.current);
-    const start=performance.now();
+    const start=performance.now()+(rule.fxDelay || 0)*1000/60;
     function render(time) {
-      const frame=Math.max(0,(time-start)*.06);
+      const frame=(time-start)*.06;
       if(frame>=36) {draw(12); return;}
-      draw(frame);
+      if(frame>=0) draw(frame);
+      else canvas.current.getContext('2d').clearRect(0,0,152,120);
       raf.current=requestAnimationFrame(render);
     }
     raf.current=requestAnimationFrame(render);
@@ -52,7 +58,7 @@ function FeedbackPreview({rule,muted,reducedMotion}) {
 }
 
 
-export function RuleControls({genre,rule,change,muted,reducedMotion}) {
+export function RuleControls({genre,rule,change,muted,reducedMotion,phaseRooms}) {
   const tr=useI18n();
   function sequence(key,title) {
     const chain=rule[key];
@@ -90,6 +96,7 @@ export function RuleControls({genre,rule,change,muted,reducedMotion}) {
         </label>)}
         <FeedbackPreview rule={rule} muted={muted} reducedMotion={reducedMotion}/>
       </div>
+      {[rule.gift,rule.returnGift].includes('passage') && <small>{tr(genre==='shooter'?'原地开启两秒弹幕通道，仍需避开敌机。':genre==='platformer'?'储存一次额外的空中跳跃。':phaseRooms?'双相遗迹中的守卫暂停两秒。':'捷径会保留。每次到访首次穿过绿门可暂停守卫两秒。')}</small>}
       <small>{tr('连续完成指定动作。触发后冷却 1.5 秒。')}</small>
   </>;
 }

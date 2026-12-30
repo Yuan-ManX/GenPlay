@@ -17,6 +17,7 @@ export function validResonance(genre,rule) {
   const validChain=chain=>Array.isArray(chain) && chain.length>=1 && chain.length<=4 &&
     chain.every(e=>typeof e==='string' && Object.hasOwn(events,e));
   return !!events && validChain(rule?.chain) && (rule.returnChain===undefined || validChain(rule.returnChain)) &&
+    ['actorDelay','cameraDelay'].every(k=>rule[k]===undefined || (Number.isInteger(rule[k]) && rule[k]>=-1 && rule[k]<=30)) &&
     ['fxDelay','cueDelay'].every(k=>rule[k]===undefined || (Number.isInteger(rule[k]) && rule[k]>=0 && rule[k]<=30)) &&
     Number.isInteger(rule.span) && rule.span>=1 && rule.span<=8 &&
     Object.entries(resonanceFields).every(([k,choices])=>typeof rule[k]==='string' && Object.hasOwn(choices,rule[k]));
@@ -86,8 +87,14 @@ export function directResonance(memory) {
 }
 
 function newRelay(genre,config,id,previous) {
-  const memory=previous?.relay?.id===id && previous?.relay?.genre===genre
-    ? previous.relay.memory : readResonance(id,genre);
+  const prior=previous?.relay;
+  const resume=prior?.id===id && prior?.genre===genre;
+  let memory=resume ? prior.memory : readResonance(id,genre);
+  // Restarting before the run ends should restore the same door as reloading.
+  if(resume && prior.paths?.length) {
+    const paths=[...new Set([...(memory.paths || []),...prior.paths])];
+    memory={...memory,paths,beacons:[...new Set([...memory.beacons,...paths])]};
+  }
   const authored=config?.resonance;
   const fixed=validResonance(genre,authored);
   return {genre,id,memory,rule:fixed?authored:directResonance(memory)[0]?.rule,
@@ -213,6 +220,29 @@ function syncRelay(s) {
   if(s.over) finishRelay(s);
 }
 
+// Read only the fixed simulation clock, so seeking a replay and playing a
+// standalone export produce the same pose without a second animation timer.
+export function cueStrength(s,key) {
+  const r=s.relay,delay=r?.rule?.[key];
+  if(!r?.fx || !(delay>=0) || s.over || s.reducedMotion || s.phase==='refit') return 0;
+  const age=s.frame-r.fx.frame-delay;
+  return age>=0 && age<24 ? Math.sin(Math.PI*age/24)**2 : 0;
+}
+
+export function pushScene(s,c) {
+  const zoom=1+.035*cueStrength(s,'cameraDelay');
+  if(zoom===1) return;
+  c.translate(320,200);
+  c.scale(zoom,zoom);
+  c.translate(-320,-200);
+}
+
+// The HUD remains in screen space, while taps and drags target the zoomed world.
+export function scenePoint(s,x,y) {
+  const zoom=1+.035*cueStrength(s,'cameraDelay');
+  return [320+(x-320)/zoom,200+(y-200)/zoom];
+}
+
 export function drawResonanceCue(c,motion,color,age) {
   c.save();
   c.fillStyle=color;
@@ -264,6 +294,7 @@ function drawRelay(s,c,tr,project) {
     if(r.progress) c.fillRect(185,74,270*r.progress/chain.length,2);
     const fxAge=age-(r.rule.fxDelay || 0);
     if(r.fx && fxAge>=0 && fxAge<36 && !s.reducedMotion) {
+      pushScene(s,c);
       c.translate(...(project?.(s,r.fx.x,r.fx.y,23) || [r.fx.x-(s.camX||0),r.fx.y]));
       drawResonanceCue(c,motion,color,fxAge);
     }

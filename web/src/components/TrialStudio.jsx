@@ -72,7 +72,8 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
               review={onStudy && (pace=>submit(evolution.boardStudy?'从实玩生成关卡':'从实玩生成赛道',{pace}))}/>
           : branch
           ? <BranchReplay game={game} evolution={evolution} back={()=>setBranch(false)}
-              review={onStudy && (option=>submit('从实玩生成分支',{option}))}/>
+              sessionId={sessionId}
+              review={onStudy && ((option,replayId)=>submit('从实玩生成分支',{option,replayId}))}/>
           : opening
           ? <OpeningReplay game={game} study={opening} recordings={evolution.recordings}
               back={()=>setOpening(null)} review={onStudy && (()=>submit('按实玩优化开局'))}/>
@@ -255,8 +256,8 @@ function Session({ game, sessionId, onStudy, onLayout, onBranch, initialSeed, on
         {evolution.replayId && (evolution.sprint || evolution.boardStudy) && <button className="btn-primary" disabled={!!busy} onClick={onLayout}>
           {tr(evolution.boardStudy?'从实玩生成关卡':'从实玩生成赛道')}
         </button>}
-        {evolution.replayId && evolution.branches?.length>0 && <button className="btn-primary" disabled={!!busy} onClick={onBranch}>
-          {tr('从实玩生成分支')}
+        {evolution.replayId && evolution.canCompose && <button className="btn-primary" disabled={!!busy} onClick={onBranch}>
+          {tr(evolution.branches?.length?'从实玩生成分支':'编排实玩规则')}
         </button>}
         {evolution.replayId && evolution.canStudyOpening && <button className="btn-primary" disabled={!!busy} onClick={study}>
           {tr(busy==='opening'?'试算中…':'按实玩优化开局')}
