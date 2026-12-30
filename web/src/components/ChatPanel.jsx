@@ -372,7 +372,7 @@ export default function ChatPanel({ selectedGenre, request, onBusy, sessionId, o
               message: data.args ? _shortArgs(data.args) : '',
             }]);
           } else if (type==='tool_progress' && data?.tool) {
-            const stage={variants:'试算参数',replays:'核对回放',validation:'复测',rooms:'试走房间',patrols:'复测巡逻路线'}[data.stage];
+            const stage={variants:'试算参数',replays:'核对回放',validation:'复测',rooms:'试走房间',patrols:'复测巡逻路线',courses:'试跑候选赛道'}[data.stage];
             if (stage) setStreamTrace(prev=>prev.map(line=>line.tool===data.tool && line.status==='run'
               ? {...line,message:tr(stage)+' '+data.completed+'/'+data.total} : line));
           } else if (type === 'tool_end' && data?.tool) {
@@ -511,10 +511,11 @@ export default function ChatPanel({ selectedGenre, request, onBusy, sessionId, o
   },[request]);
 
   useEffect(()=>{onBusy(loading);},[loading,onBusy]);
-  const quickLabels = ['太空射击','创作织境','创意灵感','规划一款游戏'];
+  const quickLabels = ['太空射击','创作织境','创意灵感','规划一款游戏','潮门灵蛇','星炉弹球'];
   const prompts = selectedGameId
     ? ['自动试玩 5 秒','对比三种手感','回顾上次创作',Object.hasOwn(openingProfiles,selectedGenre)?'优化开局':'给我改进建议']
-    : ['创建一个射击游戏','创建织境「星灯渡口」，晚霞，风铃，点亮获得护盾','给我5个游戏创意','创作计划：创建一个射击游戏，然后自动试玩 5 秒'];
+    : ['创建一个射击游戏','创建织境「星灯渡口」，晚霞，风铃，点亮获得护盾','给我5个游戏创意','创作计划：创建一个射击游戏，然后自动试玩 5 秒',
+      '创建潮门灵蛇，种子 4399','创建星炉弹球，种子 4399'];
 
   return (
     <div className="chat-panel">
@@ -528,7 +529,7 @@ export default function ChatPanel({ selectedGenre, request, onBusy, sessionId, o
             <Mark/><p>{selectedGameId?tr("下一步，想怎么改？"):tr("第一局，你想玩什么？")}</p>
             <div className="quick-prompts">
               {prompts.map((prompt,i)=><button className="chip" key={prompt} onClick={()=>send(prompt, undefined, tr(selectedGameId?prompt:quickLabels[i]))}>
-                <Icon name={['game','wand','create','plan'][i]} size={16}/>
+                <Icon name={['game','wand','create','plan','sprout','compass'][i]} size={16}/>
                 {tr(selectedGameId?prompt:quickLabels[i])}
               </button>)}
             </div>

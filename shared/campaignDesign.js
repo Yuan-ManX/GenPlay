@@ -9,6 +9,7 @@ export const resonanceSchema = {
   description:'Consecutive actions. shooter: kill/graze/pulse/supply. platformer: jump/gem/stomp/flag. adventure: dash/crystal/stun. On revisiting a lit stage returnGift replaces gift.',
   properties:{
     chain:chainField,returnChain:{...chainField,description:'Optional alternate sequence on previously lit stages.'},
+    actorDelay:{type:'integer',minimum:-1,maximum:30},cameraDelay:{type:'integer',minimum:-1,maximum:30},
     fxDelay:{type:'integer',minimum:0,maximum:30},cueDelay:{type:'integer',minimum:0,maximum:30},
     span:{type:'integer',minimum:1,maximum:8},
     ...Object.fromEntries(Object.entries(resonanceFields).map(([key,choices])=>[key,{type:'string',enum:Object.keys(choices)}])),
