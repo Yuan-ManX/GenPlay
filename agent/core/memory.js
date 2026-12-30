@@ -65,11 +65,13 @@ export class MemoryStore {
 
   // Only derived per-round outcomes survive a restart. Scope them to
   // one session and one saved game revision, bounded to six recent games.
-  rememberReplay(sessionId,gameId,version,evidence,branches,id) {
+  rememberReplay(sessionId,gameId,version,evidence,branches,id,sprint,boardStudy,landings) {
     if (!sessionId || !version) return;
     const session=this._ensureSession(sessionId);
     const previous=(session.openingStudies || []).filter(item=>item.gameId!==gameId);
-    if (id) previous.unshift({gameId,version,id,evidence:structuredClone(evidence),branches:structuredClone(branches)});
+    if (id) previous.unshift({gameId,version,id,evidence:structuredClone(evidence),branches:structuredClone(branches),...(sprint && {sprint:structuredClone(sprint)}),
+      ...(landings?.length && {landings:structuredClone(landings)}),
+      ...(boardStudy && {boardStudy:structuredClone(boardStudy)})});
     session.openingStudies=previous.slice(0,6);
     session.updatedAt=Date.now();
     this._scheduleSave();
