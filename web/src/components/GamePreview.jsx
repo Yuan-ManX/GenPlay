@@ -187,10 +187,13 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter, roomStart }
       }
       // A handoff is private. Preserve the exact game state, clear
       // the guide's pointer destination, and wait for the player's first input.
-      waitingForInput=!!roomStart && !game?.id && genre==='adventure' && !lane;
+      waitingForInput=!!roomStart && !game?.id && ['adventure','racing','snake','breakout','platformer'].includes(genre) && !lane;
       const s = waitingForInput ? structuredClone(roomStart)
         : lane?.state ?? engine.init(field, game?.config || {}, game?.id, previous, game?.startChapter);
       if (waitingForInput) {
+        if (genre==='racing') { s._leftLock=false; s._rightLock=false; s.tap=0; }
+        if (genre==='snake') s.nextDir=s.dir;
+        if (genre==='platformer') { s.held=false; s.player.buffer=0; }
         s.target=null; s.sound=null; s.note=null;
         canvas.focus({preventScroll:true});
       }
@@ -268,7 +271,7 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter, roomStart }
           for (const action of touchTaps) input[action] = true;
           touchTaps.clear();
           if (waitingForInput) {
-            if (!s.target && !s.trigger && !Object.keys(input).length) { acc=0; break; }
+            if (!s.target && !s.trigger && !s.tap && !Object.keys(input).length) { acc=0; break; }
             waitingForInput=false;
           }
           // Apply invincibility: suppress damage by clearing enemy collisions.
@@ -371,6 +374,8 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter, roomStart }
     const onKey = (e) => {
       if (suspendedRef.current || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.type === 'keydown' && (e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target?.tagName))) return;
+      if (e.type==='keydown' && overRef.current && !e.repeat && (genre==='snake' || genre==='breakout') &&
+          (e.key===' ' || e.key==='Enter')) {e.preventDefault();reset();return;}
       const k = keymap[e.key];
       if (!k) return;
       e.preventDefault();

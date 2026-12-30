@@ -1,3 +1,5 @@
+import { sprintSkies, validSprint } from '../gameplay/sprint.js';
+import { BoardDrive, SprintDrive, Replay } from './RouteStudio.jsx';
 import { PatrolEvidence, RoomEvidence, RoomReplay } from './RoomEditor.jsx';
 import { MotionEvidence } from './MotionEditor.jsx';
 import { useEffect, useRef, useState } from 'react';
@@ -27,6 +29,9 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
   const returning=view==='return';
   const game=base ? data?.before : data?.game;
   const config=candidate ? openingConfig(game.config,openingProfiles[study.genre],study.choice.value) : game?.config;
+  const routes=data?.boardProof;
+  const landing=data?.landingProof;
+  const track=game?.genre==='racing' && validSprint(config?.sprint) && config.sprint;
   useEffect(()=>{
     const abort=new AbortController();
     const node=dialog.current;
@@ -46,9 +51,12 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
   return createPortal(<dialog ref={dialog} className="gp-rehearsal" aria-label={tr('试玩完整计划')} onClose={close}>
     <header>
       <strong>{tr('试玩完整计划')}</strong>
-      {(data?.before || study?.choice || visit || check?.guide) && <div>
+      {(data?.before || landing || routes || data?.sprintProof || study?.choice || visit || check?.guide) && <div>
         {data.before && <button aria-pressed={base} onClick={()=>setView('before')}>{tr('改前')}</button>}
         <button aria-pressed={view==='plan'} onClick={()=>setView('plan')}>{tr(visit?'首次试跑':data.before?'改后':'当前计划')}</button>
+        {landing && <button aria-pressed={view==='landing'} onClick={()=>setView('landing')}>{tr('三关试跑')}</button>}
+        {routes && <button aria-pressed={view==='board'} onClick={()=>setView('board')}>{tr('关卡试跑')}</button>}
+        {data.sprintProof && <button aria-pressed={view==='sprint'} onClick={()=>setView('sprint')}>{tr('赛道试跑')}</button>}
         {check?.guide && <button aria-pressed={view==='rooms'} onClick={()=>setView('rooms')}>{tr('路线试演')}</button>}
         {patrol && <button aria-pressed={adjusted} onClick={()=>setView('patrol')}>{tr('调整后路线')}</button>}
         {visit && <button aria-pressed={returning} onClick={()=>setView('return')}>{tr('模拟重访')}</button>}
@@ -58,20 +66,30 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
     </header>
     {error ? <p role="alert">{tr(error)}</p> : !game ? <p role="status">{tr('正在试演计划…')}</p> : <>
       {patrol && !base && <PatrolEvidence change={patrol.change}/>}
-      {view==='rooms' || adjusted ? <RoomReplay key={view}
+      {view==='landing' ? <Replay game={game} run={landing}/> :
+      view==='board' ? <BoardDrive game={game} proof={routes}/> :
+      view==='sprint' ? <SprintDrive game={game} proof={data.sprintProof}/> :
+      view==='rooms' || adjusted ? <RoomReplay key={view}
         config={adjusted ? {...config,phaseRooms:patrol.rooms} : config}
         guide={adjusted ? patrol.guide : check.guide}/> :
-      <GamePreview key={view} game={{...game,config,trialSeed:visit?.seed ?? check?.seed,beacons:returning ? visit.lit : undefined}}/>}
+      <GamePreview key={view} game={{...game,config,practice:visit?.practice,trialSeed:visit?.seed ?? check?.seed,beacons:returning ? visit.lit : undefined,paths:returning ? visit.paths : undefined}}/>}
       <div className="gp-rehearsal-stats">
         {game.theme?.name && <strong>{tr(game.theme.name)}</strong>}
-        {Number.isFinite(config?.player?.hp) && <span>{tr('生命值')} {config.player.hp}</span>}
-        {Number.isFinite(config?.player?.speed) && <span>{tr('移速')} {config.player.speed}</span>}
+        {track && <><strong>{tr(sprintSkies[track.sky])}</strong>
+          <span>{tr('基准间隔')} {track.beat} {tr('帧')}</span></>}
+        {game.genre==='racing' && <span>{tr('障碍速度')} {config?.obstacle?.speed || 3.2}</span>}
+        {game.genre!=='racing' && Number.isFinite(config?.player?.hp) && <span>{tr('生命值')} {config.player.hp}</span>}
+        {game.genre!=='racing' && Number.isFinite(config?.player?.speed) && <span>{tr('移速')} {config.player.speed}</span>}
         {Number.isFinite(game.config?.enemy?.speed) && <span>{tr('敌人速度')} {game.config.enemy.speed}</span>}
       </div>
       {validResonance(game.genre,game.config?.resonance) && <RuleSummary genre={game.genre} rule={game.config.resonance}/>}
       {!base && study && <OpeningStudy study={study}/>}
       {view==='plan' && check && <div className="gp-rehearsal-stats">
-        <span>{tr('引擎试玩')} · {check.frames} {tr('帧')}</span>
+        {landing && <strong>{tr('三关无伤通过')} · {(landing.frames/60).toFixed(2)}s</strong>}
+        {routes && <strong>{tr('全程试跑')} 2/2</strong>}
+        {data.sprintProof && <strong>{tr('全程试跑')} {data.sprintProof.perfect}/3</strong>}
+        <span>{tr(data.sprintProof || landing || routes?'固定输入':'引擎试玩')} · {check.frames} {tr('帧')}</span>
+        {(track || landing || routes) && <span>{tr({over:'已结束',running:'仍在运行',won:'通关'}[check.outcome] || '未完成')}</span>}
         <span>{tr('种子')} {check.seed}</span>
         <span>{tr('得分')} {check.score}</span>
         <RoomEvidence guide={check.guide}/>
@@ -85,7 +103,7 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
       <button onClick={close}>{tr('返回计划')}</button>
       {adjusted && <button className="btn-primary" onClick={()=>adoptPatrol(patrol.change)}>{tr('采用守卫调整')}</button>}
       {candidate && <button className="btn-primary" onClick={()=>adopt(study)}>{tr('将开局建议加入计划')}</button>}
-      {data && (view==='plan' || returning) && <button className="btn-primary" onClick={()=>{close();execute();}}>{tr(visit?'另存分支':'开始执行')}</button>}
+      {data && (view==='plan' || returning) && <button className="btn-primary" onClick={()=>{close();execute();}}>{tr(visit || ((data.sprintProof || landing || routes) && data.before)?'另存分支':'开始执行')}</button>}
     </footer>
   </dialog>,document.body);
 }
