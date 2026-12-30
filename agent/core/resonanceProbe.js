@@ -31,13 +31,13 @@ export function campaignInput(genre,s,frame,index) {
 
 // Replays and the worker share the exact controls and seed. For a return
 // rehearsal only the stages lit by this route are carried over in memory.
-export function createPilot(genre,config,seed,index,beacons=[]) {
+export function createPilot(genre,config,seed,index,beacons=[],paths) {
   let rng=seed>>>0;
   const engine={...getEngine(genre),random() {
     rng=(Math.imul(rng,1664525)+1013904223)>>>0;
     return rng/4294967296;
   }};
-  const previous=beacons.length ? {relay:{genre,memory:{runs:1,beacons,history:[]}}} : undefined;
+  const previous=beacons.length ? {relay:{genre,memory:{runs:1,beacons,paths,history:[]}}} : undefined;
   const state=engine.init({width:640,height:400},config,undefined,previous);
   const relay=state.relay;
   let first=null,steps=0;
@@ -47,7 +47,7 @@ export function createPilot(genre,config,seed,index,beacons=[]) {
       engine.update(state,campaignInput(genre,state,steps++,index));
       if(relay.clears>before && (!beacons.length || relay.restored)) first??=steps;
     }
-    return {hits:relay.clears,first,frames:steps,lit:relay.lit.slice()};
+    return {hits:relay.clears,first,frames:steps,lit:relay.lit.slice(),...(relay.paths && {paths:relay.paths})};
   }
   return {advance,state,render:(ctx,tr)=>engine.render(state,ctx,tr)};
 }
@@ -89,7 +89,7 @@ export function probeResonance(genre,config,seed) {
   const matched=coverage(runs);
   const attempts=runs.map(({result},i)=>{
     const returnFirst=result.lit.length
-      ? createPilot(genre,config,seed,i,result.lit).advance(900).first : null;
+      ? createPilot(genre,config,seed,i,result.lit,result.paths).advance(900).first : null;
     return {...result,returnFirst};
   });
   const alternative=propose(genre,config,seed,runs,matched);

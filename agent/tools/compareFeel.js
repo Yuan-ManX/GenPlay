@@ -1,3 +1,5 @@
+import { fieldError } from '../core/actionContract.js';
+import { resonanceSchema, ruleProblem } from '../../shared/campaignDesign.js';
 import { practiceStart } from '../../web/src/gameplay/practice.js';
 import { randomUUID } from 'node:crypto';
 import { simulate } from './playTest.js';
@@ -68,7 +70,20 @@ export function compareFeelTool({ gameService, memory }) {
           }));
         } catch(error) { return {ok:false,error:error.message}; }
       }
-      const {openingEvidence,...report} = await simulate({ genre: game.genre, config: game.config, seed: seed >>> 0, compare: true, recordings },signal,onProgress);
+      const customRule=recording?.rule;
+      const outdated=()=>!recording?.replayId ||
+        memory?.getReplay(sessionId,gameId,game.updatedAt)?.id!==recording.replayId;
+      if(customRule!==undefined) {
+        if(outdated()) return {ok:false,error:'录制已更新，请重新查看回放。'};
+        if(fieldError(resonanceSchema,customRule) || ruleProblem(game.genre,customRule) || !customRule.returnChain) {
+          return {ok:false,error:'当前回放没有验证过这个分支。'};
+        }
+      }
+      const {openingEvidence,...report} = await simulate({ genre: game.genre, config: game.config, seed: seed >>> 0, compare: true, recordings,customRule },signal,onProgress);
+      if(customRule!==undefined) {
+        if(outdated()) return {ok:false,error:'录制已更新，请重新查看回放。'};
+        if(!report.branches.length) return {ok:false,error:'当前回放没有验证过这个分支。'};
+      }
       const { results, divergence } = report;
       const detail = results.map(r => `${r.title}（${r.label} ${r.value}）得 ${r.score} 分，${(r.frame / 60).toFixed(2)} 秒时${r.status}`);
       const pivot = divergence ? `第 ${divergence} 帧首次出现分数或胜负差异。` : '本次分数和胜负一致，可以接手再试。';
@@ -78,7 +93,8 @@ export function compareFeelTool({ gameService, memory }) {
         const { advice } = report;
         const guide = advice.text + '\n' + (advice.move ? '一招之差 · 原版试演　' : '') + advice.next;
         const summary = recap + '\n' + guide;
-        const replayId=(openingEvidence || report.branches.length || report.sprint || report.boardStudy || report.landings?.length) && sessionId && memory?.rememberReplay ? randomUUID() : undefined;
+        report.canCompose=['platformer','shooter','adventure'].includes(game.genre) && game.config?.resonance?.mode!=='off';
+        const replayId=(report.canCompose || openingEvidence || report.branches.length || report.sprint || report.boardStudy || report.landings?.length) && sessionId && memory?.rememberReplay ? randomUUID() : undefined;
         if (sessionId) {
           if (openingEvidence && replayId) openingEvidence.id=replayId;
           memory?.rememberReplay?.(sessionId,gameId,recording.updatedAt,openingEvidence,report.branches,replayId,report.sprint,report.boardStudy,report.landings);

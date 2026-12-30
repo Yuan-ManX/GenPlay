@@ -1,29 +1,5 @@
-import { actionsFor, decodeInput } from '../../web/src/gameplay/evolution.js';
-import { createLane } from '../../web/src/gameplay/trials.js';
+import { prepareRounds, testBranch } from '../../shared/branchReplay.js';
 import { resonanceEvents } from '../../web/src/gameplay/resonance.js';
-
-// Scan only the submitted runs. First and return visits use identical inputs,
-// but the second visit inherits just the stages lit during the first.
-function replay(genre,config,round,beacons) {
-  const lane=createLane(genre,{config,beacons,practice:round.practice},round.seed);
-  const state=lane.state;
-  let first=null;
-  for (const [i,input] of round.inputs.entries()) {
-    const hits=state.relay.clears;
-    lane.step(input);
-    if (state.relay.clears>hits && first===null && (!beacons || state.relay.restored)) {
-      first=i+1;
-    }
-    if (state.over || state.won) break;
-  }
-  const {frame,status}=lane.report();
-  return {frame,status,first,lit:state.relay.lit,stats:state.relay.stats};
-}
-
-function regressed(base,run) {
-  return (base.status==='通关' && run.status!=='通关') ||
-    (run.status==='结束' && (base.status!=='结束' || run.frame<base.frame));
-}
 
 function design({chain,frames},index) {
   const theme=[
@@ -35,14 +11,13 @@ function design({chain,frames},index) {
     span:Math.max(1,Math.min(8,Math.ceil((frames+12)/60)))};
 }
 
-export function studyBranches({genre,config,recordings}) {
+export function studyBranches({genre,config,recordings,customRule}) {
   if (!Object.hasOwn(resonanceEvents,genre) || config.resonance?.mode==='off') return [];
-  const actions=actionsFor(genre);
-  const rounds=recordings.map(({seed,tape,practice})=>{
-    const round={seed,practice,inputs:tape.map(mask=>decodeInput(actions,mask))};
-    round.base=replay(genre,config,round);
-    return round;
-  });
+  const rounds=prepareRounds(genre,config,recordings);
+  if(customRule) {
+    const branch=testBranch(genre,config,rounds,customRule);
+    return branch.valid ? [branch] : [];
+  }
   const groups=new Map();
   for (const {base} of rounds) {
     for (const [key,{chain,count,frames}] of Object.entries(base.stats)) {
@@ -61,21 +36,20 @@ export function studyBranches({genre,config,recordings}) {
   const options=[];
   for (const pattern of candidates) {
     const rule=design(pattern,options.length);
-    const cfg={...config,resonance:rule};
-    const trials=[];
-    let reject=false;
-    for (const round of rounds) {
-      const start=replay(genre,cfg,round);
-      const back=start.lit.length ? replay(genre,cfg,round,start.lit) : null;
-      if (regressed(round.base,start) || (back && regressed(round.base,back))) {
-        reject=true;
-        break;
+    const branch=testBranch(genre,config,rounds,rule);
+    if(!branch.valid) continue;
+    options.push({...branch,observed:pattern.visits,count:pattern.count});
+    if(options.length===3) break;
+  }
+  // Recommend a firing lane only if it prevents damage on a real recording.
+  if(genre==='shooter' && rounds.some(r=>r.base.hits)) {
+    for(const pattern of candidates) {
+      const rule={...design(pattern,0),gift:'passage',returnGift:'passage'};
+      const branch=testBranch(genre,config,rounds,rule);
+      if(branch.valid && branch.trials.some(t=>t.combat.hits[0]>t.combat.hits[1])) {
+        return [branch,...options.slice(0,2)];
       }
-      trials.push({seed:round.seed,...(round.practice && {practice:round.practice}),first:start.first,returnFirst:back?.first ?? null,lit:start.lit});
     }
-    if (reject || !trials.some(t=>t.returnFirst!==null)) continue;
-    options.push({rule,trials,observed:pattern.visits,count:pattern.count});
-    if (options.length===3) break;
   }
   return options;
 }
