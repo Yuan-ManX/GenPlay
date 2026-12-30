@@ -53,7 +53,7 @@ export function createLane(genre, variant, seed) {
   // A rehearsal starts from exactly the stages lit in its first pass.
   // Leave the id unset so playback never accesses the player's world.
   const previous=variant.beacons?.length ? {relay:{genre,memory:{runs:1,beacons:variant.beacons,history:[]}}} : undefined;
-  const state = engine.init({ width: 640, height: 400 }, variant.config,undefined,previous);
+  const state = engine.init({ width: 640, height: 400, practice:variant.practice }, variant.config,undefined,previous);
   return {
     state,
     step(input) {
@@ -77,12 +77,12 @@ export function createLane(genre, variant, seed) {
 
 // The tape stores gameplay actions only. Seeking rebuilds the three worlds from
 // the same seed and replays the prefix, so no full-frame snapshots are needed.
-export function createTrial(game, seed = trialSeed, steps) {
-  return createTimeline(game,seed,variants(game,steps));
+export function createTrial(game, seed = trialSeed, steps, practice) {
+  return createTimeline(game,seed,variants(game,steps),practice);
 }
 
-export function createTimeline(game,seed,options) {
-  const reset = () => options.map(v => createLane(game.genre, v, seed));
+export function createTimeline(game,seed,options,practice) {
+  const reset = () => options.map(v => createLane(game.genre, {...v,practice}, seed));
   let lanes = reset();
   let frame = 0;
   const tape = [];
@@ -116,7 +116,13 @@ export function createTimeline(game,seed,options) {
       }
       while (frame < end) step(tape[frame]);
     },
-    draw(contexts, tr) { lanes.forEach((lane, i) => lane.draw(contexts[i], tr)); },
+    snapshot(index) { return structuredClone(lanes[index].state); },
+    draw(contexts, tr, overlay) {
+      lanes.forEach((lane, i) => {
+        lane.draw(contexts[i], tr);
+        overlay?.(contexts[i],lane.state,i,frame);
+      });
+    },
     results() { return lanes.map(lane => lane.report()); },
   };
 }

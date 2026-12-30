@@ -150,9 +150,9 @@ export default withResonance('shooter',{
   random:()=>Math.random(),
   resolution:2, drag:true, keys:DEFAULT_KEYS, actionLabel:'脉冲',
   hint:'方向键或拖动飞行 · 自动开火 · 空格释放脉冲 · 左右选择，空格确认',
-  init({width:W,height:H},config={}) {
+  init({width:W,height:H,practice},config={}) {
     const cfg=config.player||{}, hp=clamp(Math.round(cfg.hp||1),1,99);
-    return {
+    const s={
       W,H,player:{x:W/2,y:H-50,w:34,h:34,speed:cfg.speed||4.6,hp},maxHp:hp,
       frame:0,time:0,level:1,theme:'flight',score:0,over:false,phase:'wave',hurt:0,
       enemies:[],bullets:[],shots:[],drops:[],fx:[],beams:[],spawnAcc:0,
@@ -162,6 +162,17 @@ export default withResonance('shooter',{
       enemyHp:clamp(Math.round(config.enemy?.hp||1),1,10),killScore:config.scoring?.kill??10,
       waveFrames:60*clamp(config.waveSeconds||24,10,60),
     };
+    if(practice) {
+      for(const choice of practice.kit) refit(s,choice);
+      if(practice.boss) {
+        s.phase='boss';
+        s.time=s.waveFrames;
+        s.hurt=0;
+        s.enemies.push(ship(s,'boss',W/2-47,-76,1));
+      }
+      s.sound=null;
+    }
+    return s;
   },
   onPointer(s,x,y,right,dragging) {
     if(s.over) return;

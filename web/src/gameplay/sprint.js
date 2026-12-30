@@ -14,7 +14,7 @@ export function sprintTiming(beat,speed) {
   const occupied=Math.ceil(80/speed);
   const interval=Math.max(occupied+12,Math.round(beat*Math.sqrt(3.2/speed)));
   const approach=Math.ceil(342/speed);
-  const first=approach+24;
+  const first=approach+12;
   return {first,occupied,interval,approach,finish:first+(sprintLength-1)*interval+occupied};
 }
 

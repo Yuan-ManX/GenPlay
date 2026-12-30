@@ -1,155 +1,102 @@
-import { PALETTE, roundRect } from './engine.js';
+import { boardProblem, tideStep } from './board.js';
+import { drawPond, pondGeometry } from './boardArt.js';
+import { sparks, tickFx } from './arcade.js';
 
-/**
- * 贪吃蛇：网格化移动，吃食物变长
- * 操作：方向键/WASD 转向（不能反向）
- */
 const KEYS = {
-  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
-  a: 'left', d: 'right', w: 'up', s: 'down',
-  A: 'left', D: 'right', W: 'up', S: 'down',
+  ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',
+  a:'left',d:'right',w:'up',s:'down',A:'left',D:'right',W:'up',S:'down',
 };
 
 export default {
-  random: () => Math.random(),
-  now: () => performance.now(),
-  keys: KEYS,
-  hint: '方向键 / WASD 转向 · 吃食物变长 · 撞墙或自身失败',
-  init(canvas, config = {}) {
-    const W = canvas.width, H = canvas.height;
-    const grid = config.grid || {};
-    const cell = grid.cellSize || 20;
-    const cols = grid.cols || Math.floor(W / cell);
-    const rows = grid.rows || Math.floor(H / cell);
-    const speed = (config.snake?.speed) || 8; // moves per second
-    const startX = Math.floor(cols / 2);
-    const startY = Math.floor(rows / 2);
-    const initLen = config.snake?.initialLength || 3;
-    const body = [];
-    for (let i = 0; i < initLen; i++) body.push({ x: startX - i, y: startY });
+  random:()=>Math.random(),resolution:2,keys:KEYS,
+  hint:'方向键或点按转向 · 避开自身与礁石',
+  init({width:W,height:H},config={}) {
+    const board=config.board?.kind==='snake' && !boardProblem(config.board) ? config.board : null;
+    const cell=config.grid?.cellSize || 20;
+    const cols=board?24:config.grid?.cols || Math.floor(W/cell);
+    const rows=board?16:config.grid?.rows || Math.floor(H/cell);
+    const length=board?3:config.snake?.initialLength || 3;
+    const body=Array.from({length},(_,i)=>({x:Math.floor(cols/2)-i,y:Math.floor(rows/2)}));
+    const flowers=[];
+    board?.rows.forEach((row,y)=>[...row].forEach((v,x)=>{if(v==='*') flowers.push({x,y});}));
+    const speed=config.snake?.speed || 8;
     return {
-      W, H, cell, cols, rows,
-      body,
-      dir: { x: 1, y: 0 },
-      nextDir: { x: 1, y: 0 },
-      food: this._spawnFood(body, cols, rows),
-      score: 0,
-      over: false,
-      speed,
-      moveAcc: 0,
-      lastTime: this.now(),
-      foodValue: config.food?.value || 10,
-      foodGrowth: config.food?.growth || 1,
-      pendingGrowth: 0,
+      W,H,cell,cols,rows,body,board,flowers,goal:flowers.length,collected:0,
+      dir:{x:1,y:0},nextDir:{x:1,y:0},
+      food:flowers[0] ?? this._spawnFood(body,cols,rows),
+      score:0,over:false,won:false,moveAcc:0,frame:0,moves:0,warps:0,
+      speed:board?Math.min(24,Math.max(2,speed)):speed,
+      foodValue:config.food?.value || 10,foodGrowth:config.food?.growth || 1,
+      pendingGrowth:0,fx:[],reduced:!!config.presentation?.reducedMotion,
     };
   },
-  _spawnFood(body, cols, rows) {
-    let attempts = 0;
-    while (attempts++ < 200) {
-      const f = { x: Math.floor(this.random() * cols), y: Math.floor(this.random() * rows) };
-      if (!body.some((s) => s.x === f.x && s.y === f.y)) return f;
+  _spawnFood(body,cols,rows) {
+    for(let i=0;i<200;i++) {
+      const f={x:Math.floor(this.random()*cols),y:Math.floor(this.random()*rows)};
+      if (!body.some(p=>p.x===f.x && p.y===f.y)) return f;
     }
-    return { x: 0, y: 0 };
+    for(let i=0;i<cols*rows;i++) {
+      const x=i%cols,y=Math.floor(i/cols);
+      if (!body.some(p=>p.x===x && p.y===y)) return {x,y};
+    }
+    return null;
   },
-  update(s, input, ctx) {
-    if (s.over) return;
-    // 转向（防反向）
-    if (input.left && s.dir.x === 0) s.nextDir = { x: -1, y: 0 };
-    else if (input.right && s.dir.x === 0) s.nextDir = { x: 1, y: 0 };
-    else if (input.up && s.dir.y === 0) s.nextDir = { x: 0, y: -1 };
-    else if (input.down && s.dir.y === 0) s.nextDir = { x: 0, y: 1 };
-
-    const now = this.now();
-    const dt = (now - s.lastTime) / 1000;
-    s.lastTime = now;
-    s.moveAcc += dt;
-    const interval = 1 / s.speed;
-
-    while (s.moveAcc >= interval && !s.over) {
-      s.moveAcc -= interval;
+  onPointer(s,x,y) {
+    const g=pondGeometry(s);
+    const dx=x-g.x-(s.body[0].x+.5)*g.cell,dy=y-g.y-(s.body[0].y+.5)*g.cell;
+    s.tap=Math.abs(dx)>Math.abs(dy)?(dx<0?'left':'right'):(dy<0?'up':'down');
+  },
+  update(s,input) {
+    if (s.over || s.won) return;
+    if (s.tap) {input={[s.tap]:true}; s.tap=null;}
+    if (s.board && !s.frame && !(input.left || input.right || input.up || input.down)) return;
+    if (input.left && !s.dir.x) s.nextDir={x:-1,y:0};
+    else if (input.right && !s.dir.x) s.nextDir={x:1,y:0};
+    else if (input.up && !s.dir.y) s.nextDir={x:0,y:-1};
+    else if (input.down && !s.dir.y) s.nextDir={x:0,y:1};
+    tickFx(s);
+    // Use the simulation clock in the studio, standalone game and replay.
+    const prev=s.frame*1000/60;
+    s.moveAcc+=(++s.frame*1000/60-prev)/1000;
+    const interval=1/s.speed;
+    while (s.moveAcc>=interval && !s.over && !s.won) {
+      s.moveAcc-=interval;
       this._step(s);
     }
   },
   _step(s) {
-    s.dir = s.nextDir;
-    const head = s.body[0];
-    const newHead = { x: head.x + s.dir.x, y: head.y + s.dir.y };
-
-    // 撞墙
-    if (newHead.x < 0 || newHead.x >= s.cols || newHead.y < 0 || newHead.y >= s.rows) {
-      s.over = true;
+    s.dir=s.nextDir;
+    const head=s.body[0];
+    const x=head.x+s.dir.x,y=head.y+s.dir.y;
+    const next=s.board?tideStep(s.board,x,y):{x,y};
+    const at=p=>p.x===next.x && p.y===next.y;
+    const outside=next.x<0 || next.x>=s.cols || next.y<0 || next.y>=s.rows;
+    const rock=s.board?.rows[next.y]?.[next.x]==='#';
+    if (outside || rock || s.body.some(at)) {
+      s.crash={x,y,type:outside?'edge':rock?'rock':'tail'};
+      s.over=true;
       return;
     }
-    // 撞自身
-    if (s.body.some((seg) => seg.x === newHead.x && seg.y === newHead.y)) {
-      s.over = true;
-      return;
+    if (x!==next.x || y!==next.y) s.warps++;
+    s.moves++;
+    s.body.unshift(next);
+    const eaten=s.board?s.flowers.some(at):at(s.food);
+    if (eaten) {
+      s.score+=s.foodValue;
+      s.collected++;
+      s.pendingGrowth+=s.foodGrowth;
+      if (!s.reduced) {
+        const g=pondGeometry(s);
+        sparks(s,g.x+(next.x+.5)*g.cell,g.y+(next.y+.5)*g.cell,'#ffd571',15);
+      }
+      if (s.board) {
+        s.flowers=s.flowers.filter(p=>!at(p));
+        s.food=s.flowers[0];
+      } else s.food=this._spawnFood(s.body,s.cols,s.rows);
+      if (!s.food) s.won=s.solved=true;
     }
-
-    s.body.unshift(newHead);
-
-    // 吃食物
-    if (newHead.x === s.food.x && newHead.y === s.food.y) {
-      s.score += s.foodValue;
-      s.pendingGrowth += s.foodGrowth;
-      s.food = this._spawnFood(s.body, s.cols, s.rows);
-    }
-
-    // 处理生长
-    if (s.pendingGrowth > 0) {
-      s.pendingGrowth--;
-    } else {
-      s.body.pop();
-    }
+    if (s.pendingGrowth>0) s.pendingGrowth--;
+    else s.body.pop();
   },
-  render(s, ctx) {
-    const [c1, c2] = PALETTE.snake;
-    ctx.clearRect(0, 0, s.W, s.H);
-    const bg = ctx.createLinearGradient(0, 0, 0, s.H);
-    bg.addColorStop(0, '#052e16');
-    bg.addColorStop(1, '#022c22');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, s.W, s.H);
-
-    // Fit the authored board inside the playfield without changing its grid.
-    const width=s.cols*s.cell, height=s.rows*s.cell;
-    const scale=Math.min(s.W/width,s.H/height);
-    ctx.save();
-    ctx.translate((s.W-width*scale)/2,(s.H-height*scale)/2);
-    ctx.scale(scale,scale);
-    ctx.strokeStyle='rgba(120,255,184,.38)';
-    ctx.strokeRect(0,0,width,height);
-
-    // 网格
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-    for (let i = 0; i <= s.cols; i++) {
-      ctx.beginPath(); ctx.moveTo(i * s.cell, 0); ctx.lineTo(i * s.cell, s.rows * s.cell); ctx.stroke();
-    }
-    for (let i = 0; i <= s.rows; i++) {
-      ctx.beginPath(); ctx.moveTo(0, i * s.cell); ctx.lineTo(s.cols * s.cell, i * s.cell); ctx.stroke();
-    }
-
-    // 食物
-    const f = s.food;
-    ctx.fillStyle = '#ef4444';
-    ctx.shadowColor = '#ef4444'; ctx.shadowBlur = 12;
-    roundRect(ctx, f.x * s.cell + 2, f.y * s.cell + 2, s.cell - 4, s.cell - 4, 4);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // 蛇身
-    s.body.forEach((seg, i) => {
-      ctx.fillStyle = i === 0 ? c1 : (i % 2 === 0 ? c1 : c2);
-      roundRect(ctx, seg.x * s.cell + 1, seg.y * s.cell + 1, s.cell - 2, s.cell - 2, 4);
-      ctx.fill();
-    });
-
-    // 蛇眼
-    const head = s.body[0];
-    ctx.fillStyle = '#fff';
-    const ex = head.x * s.cell + s.cell / 2 + s.dir.x * 4;
-    const ey = head.y * s.cell + s.cell / 2 + s.dir.y * 4;
-    ctx.beginPath(); ctx.arc(ex - 3, ey - 2, 2, 0, Math.PI * 2); ctx.arc(ex + 3, ey - 2, 2, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-  },
+  render:drawPond,
 };
