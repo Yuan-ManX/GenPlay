@@ -9,7 +9,7 @@
 
 English · [简体中文](README_CN.md)
 
-[Quick start](#quick-start) · [Try the demo](#one-run-three-ships) · [Weave](#weave-a-world) · [Development](#development) · [MIT](LICENSE)
+[Quick start](#quick-start) · [Try the demo](#one-run-three-ships) · [Weave](#weave-a-world) · [Roadmap](docs/roadmap.md) · [Development](#development) · [MIT](LICENSE)
 
 </div>
 
@@ -80,6 +80,15 @@ You can also turn a recorded run into music. Record at least one second, evolve 
 
 ## Working with GenPlay Agent
 
+**Repair a missed jump.** Choose any of the three stages and record the jump through the fall. The agent can adjust lift timing, crumble time, spring strength or footing on a single island. Choose **Evolve this run** and, when available, **Repair landing from replays**. Compare the new footing, take over before the jump and [test the three-stage route](docs/roadmap.md#2--keep-the-first-jump) before saving a branch.
+
+**Turn a replay into a rule.** Start at a boss or an adventure room. Try a firing lane or a shortcut, compare both visits and [time the character, camera, motion and sound](docs/roadmap.md#5--direct-a-scene). Save the pattern locally to try it in another campaign.
+
+**Compare pacing.** For racing, snake and brick breaker, switch between verified layouts at the same replay frame. When available, shorter and longer options show the mean time for full automatic runs. See the [roadmap and examples](docs/roadmap.md) for the checks behind each option.
+
+- **Build a board from a playthrough.** Start with `Create Lotus Gates, seed 4399` or `Create Star Forge, seed 4399`. Place paired gates, reefs and lotuses, or paint a chain of cores, relays and armored bricks. In the preview, open **Test routes** to scrub a verified route, take control or capture a silent clip.
+- **Replay a missed turn or rebound.** On a 24 × 16 snake grid or 10 × 5 brick field, choose **Record** and **Evolve this run**. GenPlay compares up to 24 layouts using the same inputs from up to three ten-second recordings. When a layout improves the recordings, **Evolve board from replays** shows both runs. You can jump to the first difference, edit the board and save a separate game. Full test runs use automated controls.
+- **Design a race around a playthrough.** Type `Create a sunset sprint, seed 4399 then add an ember motion companion`. Edit the 18 rows of traffic, choose a sky, and open **Test drive** in the plan preview. Scrub to a lane change, take the wheel or record a silent clip. In any three-lane race, choose **Record** and **Evolve this run**. When a course improves the recorded runs, **Build track from replays** shows the same inputs side by side. Approving the plan saves a separate game.
 - **Film a playable scene.** Type `Create 4 dusk 3D phase rooms, seed 4399 then add an ember motion companion`. In **Phase Ruins**, open **Route replay**, set the camera to **Follow events**, and select a switch, pickup or hit on the timeline to play from that frame. **Record video** captures the full route from the start. Keep the tab visible, then download the silent MP4 or WebM. Only the game canvas is recorded.
 - **Tune a patrol.** When a guard defeats the guide, select **Tune patrols** or open **Play full plan**. The Agent tries moving one guard in the failed room and replays the entire route with the same guard types, count and player stats. If a move clears every room, compare the two runs before adding the change to the plan.
 - **Draw a playable puzzle.** Type `Create 4 phase rooms, seed 4399`. Open the map step and paint switches, gates, crystals or guards. Amber gates start open. Each switch flips which gates you can cross. If a map is blocked, the editor looks for a single tile that can open a route. In **Play full plan**, select **Route replay**, scrub to a turn and choose **Play from here**. The guide uses ordinary movement and can lose to a guard. Press **H** or tap **?** during play to see the next moves. On a saved adventure, `Reroll room 2, seed 73` keeps the other rooms intact.
