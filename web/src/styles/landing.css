@@ -1,0 +1,32 @@
+.landing-tools,.landing-evidence {
+  display:flex; gap:10px; flex-wrap:wrap; align-items:center; font:500 13px/1.4 system-ui;
+  font-variant-numeric:tabular-nums; margin:12px 0;
+}
+.landing-tools>div {margin-right:auto}
+.landing-tools b {font-size:15px}
+.trial .landing-tools small {display:block; color:#c0b8b2; font:500 12px/1.4 system-ui; letter-spacing:0; margin-top:3px}
+.landing-tools button,.landing-tools label {
+  display:flex; align-items:center; justify-content:center; gap:7px; padding:8px 13px;
+  border:1px solid #ffffff26; background:#202024; color:#eee; border-radius:11px;
+  font:600 13px system-ui; cursor:pointer; min-height:50px;
+}
+.landing-tools :is(button[aria-pressed=true],label:has(:checked)) {background:#3a261b; border-color:#ff8a39; color:#ffb880}
+.landing-tools input {accent-color:#ff7b25; width:16px; height:16px; margin:0}
+.landing-tools button:hover,.landing-tools label:hover {border-color:#ffac7a}
+.landing-evidence {background:#ffffff07; border:1px solid #ffffff13; border-radius:10px; padding:12px; color:#d5d3d5; gap:8px 24px}
+.landing-evidence strong {color:#ffac6c}
+.landing-evidence b {color:#8ce7c3}
+.landing-evidence s {color:#ffa4a0; text-decoration:none}
+.landing-evidence span:last-child {margin-left:auto; color:#a9d8c7}
+.landing-editor .trial-actions {margin-top:14px}
+.landing-events button:last-child {margin-left:auto; color:#ffad76; border-color:#ff893860}
+@media (max-width:650px) {
+  .landing-tools {gap:6px; margin:8px 0}
+  .landing-tools>div {width:100%}
+  .landing-tools button,.landing-tools label {flex:1; padding:5px; gap:3px; font-size:12px; min-height:43px}
+  .landing-tools button svg {width:44px}
+  .landing-evidence {gap:5px 10px; padding:8px; font-size:12px; margin:8px 0}
+  .landing-evidence span:last-child,.landing-events button:last-child {margin-left:0}
+  .landing-events {display:grid; grid-template-columns:1fr 1fr}
+  .landing-editor .trial-actions {margin-top:10px}
+}
