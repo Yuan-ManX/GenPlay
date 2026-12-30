@@ -931,3 +931,367 @@ test('the board can submit an unsaved patrol layout and the search can decline a
   assert.deepEqual(s.writes,[]);
   assert.equal(config.phaseRooms,undefined);
 });
+
+test('measured track survives a restart and becomes a separate draft only on approval',async t=>{
+  const s=studio(t,true);
+  const game=s.games.get('one');
+  Object.assign(game,{genre:'racing',config:structuredClone(getTemplate('racing').config)});
+  const source=structuredClone(game);
+  const result=await s.agent.runEditorTool('compare_feel',{
+    gameId:'one',seed:42,recording:{updatedAt:game.updatedAt,tape:[1,...Array(129).fill(0)]},
+  },'s');
+  const {before,after}=result.sprint.trials[0];
+  assert.equal(before.frame,130);
+  assert.equal(before.status,'结束');
+  assert.equal(after.frame,before.frame);
+  assert.notEqual(after.status,'结束');
+  assert.notEqual(after.status,'通关');
+  assert.equal(after.collected,1);
+  s.agent.memory.save();
+  const {send,service}=s.restart();
+  const {creationPlan:plan}=await send('Build track from replays',{...target,planEdit:{replayId:result.replayId}});
+  assert.deepEqual(plan.sprint.trials,[{before,after}]);
+  const planId=plan.revision;
+  const draft=await service.rehearse({sessionId:'s',planId});
+  assert.deepEqual(draft.game.config.sprint,result.sprint.track);
+  assert.equal(draft.sprintProof.perfect,3);
+  assert.deepEqual(s.writes,[]);
+  const saved=await send('执行计划',{planId});
+  assert.equal(saved.currentGameId,'game_2');
+  assert.deepEqual(s.games.get(saved.currentGameId).config,draft.game.config);
+  assert.deepEqual(s.games.get('one'),source);
+  assert.deepEqual(s.writes,['create']);
+});
+
+test('track edits and companion rehearsal stay on the newly created game',async t=>{
+  const s=studio(t);
+  const {creationPlan:plan}=await s.send('Create a sunset sprint, seed 4399 then add an ember motion companion',target);
+  assert.deepEqual(plan.steps.map(step=>step.action.name),['design_sprint','animate_companion','play_test']);
+  const track={...plan.steps[0].action.params.track,sky:'midnight',beat:39};
+  const edit=await s.send('edit',{planId:plan.revision,planEdit:{index:0,params:{track}}});
+  const planId=edit.creationPlan.revision;
+  const draft=await s.service.rehearse({sessionId:'s',planId});
+  assert.deepEqual(draft.game.config.sprint,track);
+  assert.equal(draft.game.config.companion.palette,'ember');
+  assert.deepEqual(draft.sprintProof.runs.map(r=>r.collected),[18,18,18]);
+  assert.deepEqual(s.writes,[]);
+  const saved=await s.send('执行计划',{planId});
+  assert.deepEqual(s.writes,['create','game_2']);
+  assert.deepEqual(s.games.get(saved.currentGameId).config,draft.game.config);
+  assert.equal(s.games.get('one').genre,'shooter');
+});
+
+test('a model-proposed racing course returns driving results and waits for review',async t=>{
+  const s=studio(t);
+  s.agent.provider.apiKey='stub';
+  const traces=[];
+  s.agent.provider.planTurn=async (messages,tools)=>{
+    traces.push({messages,tools});
+    return traces.length===1 ? {fullText:'',calls:[
+      {id:'course',name:'design_sprint',args:{fresh:true,seed:4399}},
+      {id:'edit',name:'tweak_params',args:{speed:7}},
+    ]} : {fullText:'Review track.',calls:[]};
+  };
+  const result=await s.send('Build a coastal racing course with orange skies',target);
+  assert.deepEqual(result.toolTrace,[{tool:'design_sprint',ok:true}]);
+  assert.deepEqual(traces[1].tools,[]);
+  const report=traces[1].messages.find(m=>m.role==='tool');
+  assert.equal(JSON.parse(report.content).sprint.perfect,3);
+  assert.equal(result.creationPlan.steps[0].action.params.track.rows.length,18);
+  assert.deepEqual(s.writes,[]);
+});
+
+test('three recorded drives repair only the damaged rows and preserve the safe route',async t=>{
+  const s=studio(t);
+  const game=s.games.get('one');
+  const track={sky:'lagoon',beat:45,rows:Array(18).fill('#*.')};
+  const config={...structuredClone(getTemplate('racing').config),sprint:structuredClone(track)};
+  Object.assign(game,{genre:'racing',config});
+  const tape=(initial,length)=>[initial,...Array(length-1).fill(0)];
+  const second=tape(2,164);
+  second[149]=second[151]=1;
+  const result=await s.agent.runEditorTool('compare_feel',{gameId:'one',seed:42,recording:{
+    updatedAt:game.updatedAt,previous:[{seed:40,tape:tape(1,119)},{seed:41,tape:second}],tape:tape(2,164),
+  }},'s');
+  const {changedRows,trials,track:candidate,rescued,proof}=result.sprint;
+  assert.deepEqual(changedRows,[1,2]);
+  assert.equal(rescued,2);
+  assert.equal(proof.perfect,3);
+  assert.deepEqual(trials.map(r=>r.after.status),['进行中','进行中','进行中']);
+  assert.deepEqual({...candidate,rows:candidate.rows.slice(2)},{...track,rows:track.rows.slice(2)});
+  const review=await s.send('从实玩生成赛道',{...target,planEdit:{replayId:result.replayId}});
+  assert.deepEqual(review.creationPlan.sprint.changedRows,[1,2]);
+  const edit=await s.send('edit',{planId:review.creationPlan.revision,
+    planEdit:{index:0,params:{track:{...candidate,beat:41}}}});
+  assert.equal(edit.creationPlan.sprint,undefined);
+  assert.deepEqual(game.config.sprint,track);
+  assert.deepEqual(s.writes,[]);
+});
+
+test('a replay request selects the measured track tool without requiring a genre keyword',async t=>{
+  const s=studio(t);
+  const game=s.games.get('one');
+  Object.assign(game,{genre:'racing',config:structuredClone(getTemplate('racing').config)});
+  const measured=await s.agent.runEditorTool('compare_feel',{
+    gameId:'one',seed:42,recording:{updatedAt:game.updatedAt,tape:[1,...Array(129).fill(0)]},
+  },'s');
+  let catalog,feedback;
+  s.agent.provider.apiKey='stub';
+  s.agent.provider.planTurn=async (messages,tools)=>{
+    const response=messages.find(m=>m.role==='tool');
+    if (!response) {
+      catalog=tools.map(t=>t.name);
+      return {fullText:'',calls:[{id:'drive',name:'design_sprint',args:{fromReplay:true}}]};
+    }
+    feedback=JSON.parse(response.content);
+    return {fullText:'Test drive available.',calls:[]};
+  };
+  const draft=await s.send('Could you use my replay to avoid that first collision?',target);
+  assert.ok(catalog.includes('design_sprint'));
+  assert.deepEqual(feedback.sprint.trials,measured.sprint.trials);
+  assert.equal(feedback.sprint.candidates,24);
+  assert.deepEqual(draft.creationPlan.steps[0].action.params.track,measured.sprint.track);
+  assert.deepEqual(s.writes,[]);
+});
+
+test('a new board and companion share the same preview and saved game after an edit',async t=>{
+  const s=studio(t);
+  const {creationPlan:plan}=await s.send('创建潮门灵蛇，种子 4399，然后添加一个橙色动态伙伴',target);
+  assert.deepEqual(plan.steps.map(s=>s.action.name),['design_board','animate_companion','play_test']);
+  const board={...plan.steps[0].action.params.board,skin:'dusk',gateY:9};
+  const edit=await s.send('更新',{planId:plan.revision,planEdit:{index:0,params:{board}}});
+  const planId=edit.creationPlan.revision;
+  const draft=await s.service.rehearse({sessionId:'s',planId});
+  assert.deepEqual(draft.game.config.board,board);
+  assert.equal(draft.game.config.companion.palette,'ember');
+  assert.equal(draft.boardProof.runs.length,2);
+  assert.deepEqual(s.writes,[]);
+  const final=await s.send('执行计划',{planId});
+  assert.equal(final.creationPlan.status,'completed');
+  assert.deepEqual(s.writes,['create','game_2']);
+  assert.deepEqual(s.games.get('game_2').config,draft.game.config);
+});
+
+test('measured breakout results survive a restart, then fork the original only after review',async t=>{
+  const s=studio(t,true);
+  const game=s.games.get('one');
+  Object.assign(game,{genre:'breakout',config:structuredClone(getTemplate('breakout').config)});
+  const source=structuredClone(game);
+  const record=()=>s.agent.runEditorTool('compare_feel',{gameId:'one',seed:1379,
+    recording:{updatedAt:game.updatedAt,tape:[4,...Array(110).fill(1)]}},'s');
+  const old=await record(),latest=await record();
+  s.agent.memory.save();
+  const {send,agent,service}=s.restart();
+  const review=replayId=>send('Evolve board from replays',{...target,planEdit:{replayId}});
+  assert.match((await review(old.replayId)).reply,/录制已更新/);
+  const {creationPlan}=await review(latest.replayId);
+  assert.deepEqual(creationPlan.boardStudy.trials,latest.boardStudy.trials);
+  assert.equal(agent.memory.getReplay('s','one',game.updatedAt).boardStudy.trials[0].after.saved,true);
+  const board={...creationPlan.steps[0].action.params.board,skin:'jade'};
+  const edit=await send('更新',{planId:creationPlan.revision,planEdit:{index:0,params:{board}}});
+  assert.equal(edit.creationPlan.boardStudy,undefined);
+  const planId=edit.creationPlan.revision;
+  const draft=await service.rehearse({sessionId:'s',planId});
+  assert.deepEqual(draft.game.config.board,board);
+  assert.deepEqual(s.writes,[]);
+  const final=await send('执行计划',{planId});
+  assert.equal(final.currentGameId,'game_2');
+  assert.deepEqual(s.games.get('one'),source);
+  assert.deepEqual(s.games.get('game_2').config,draft.game.config);
+});
+
+test('a proposed board is tested in the native review loop before further actions are admitted',async t=>{
+  const s=studio(t);
+  s.agent.provider.apiKey='stub';
+  let feedback,catalog;
+  s.agent.provider.planTurn=async(messages,tools)=>{
+    const report=messages.find(m=>m.role==='tool');
+    if(!report) {
+      catalog=tools.map(t=>t.name);
+      return {fullText:'',calls:[
+        {id:'board',name:'design_board',args:{fresh:true,genre:'breakout',seed:4399}},
+        {id:'tweak',name:'tweak_params',args:{speed:7}},
+      ]};
+    }
+    assert.deepEqual(tools,[]);
+    feedback=JSON.parse(report.content);
+    return {fullText:'Ready for a trial.',calls:[]};
+  };
+  const result=await s.send('Build a breakout game with glowing cores and relays',target);
+  assert.ok(catalog.includes('design_board'));
+  assert.equal(feedback.boardDraft.runs.length,2);
+  assert.equal(feedback.boardDraft.runs[0].events,undefined);
+  assert.deepEqual(result.toolTrace,[{tool:'design_board',ok:true}]);
+  assert.equal(result.creationPlan.steps[0].action.params.board.kind,'breakout');
+  assert.deepEqual(s.writes,[]);
+});
+
+for (const [genre,seed,tape,pace] of [
+  ['snake',42,Array(90).fill(8),'longer'],
+  ['breakout',1379,[4,...Array(110).fill(1)],'shorter'],
+  ['racing',42,[1,...Array(129).fill(0)],'longer'],
+]) test(genre+' keeps the chosen replay pace through restart, rehearsal and approval',async t=>{
+  const s=studio(t,true);
+  const game=s.games.get('one');
+  Object.assign(game,{genre,config:structuredClone(getTemplate(genre).config)});
+  const original=structuredClone(game);
+  const result=await s.agent.runEditorTool('compare_feel',{
+    gameId:game.id,seed,recording:{updatedAt:game.updatedAt,tape},
+  },'s');
+  const race=genre==='racing', study=race?result.sprint:result.boardStudy;
+  assert.deepEqual(study.alternatives.map(v=>v.pace),['shorter','longer']);
+  const [short,long]=study.alternatives;
+  assert.ok(study.meanFrames-short.meanFrames>=30 && long.meanFrames-study.meanFrames>=30);
+  const choice=study.alternatives.find(v=>v.pace===pace);
+  const key=race?'sprint':'board';
+  const layout=race?choice.track:choice.board;
+  assert.notDeepEqual(layout,race?study.track:study.board);
+  s.agent.memory.save();
+  const {send,service}=s.restart();
+  const draft=await send(race?'从实玩生成赛道':'从实玩生成关卡',{
+    ...target,planEdit:{replayId:result.replayId,pace},
+  });
+  const plan=draft.creationPlan,planId=plan.revision;
+  const evidence=plan.sprint || plan.boardStudy;
+  assert.equal(evidence.pace,pace);
+  assert.deepEqual(evidence.trials,choice.trials);
+  const preview=await service.rehearse({sessionId:'s',planId});
+  assert.deepEqual(preview.game.config[key],layout);
+  const runs=(preview.sprintProof || preview.boardProof).runs;
+  assert.equal(runs.reduce((sum,r)=>sum+r.frames,0)/runs.length,choice.meanFrames);
+  assert.deepEqual(s.writes,[]);
+  const saved=await send('执行计划',{planId});
+  assert.deepEqual(s.games.get(saved.currentGameId).config[key],layout);
+  assert.deepEqual(s.games.get('one'),original);
+  assert.deepEqual(s.writes,['create']);
+});
+
+test('the model receives only available pacing summaries and can request the shorter replay',async t=>{
+  const s=studio(t);
+  const game=s.games.get('one');
+  Object.assign(game,{genre:'snake',config:structuredClone(getTemplate('snake').config)});
+  const result=await s.agent.runEditorTool('compare_feel',{
+    gameId:'one',seed:42,recording:{updatedAt:game.updatedAt,tape:Array(90).fill(8)},
+  },'s');
+  const chosen=result.boardStudy.alternatives.find(v=>v.pace==='shorter');
+  let brief,feedback;
+  s.agent.provider.apiKey='stub';
+  s.agent.provider.planTurn=async messages=>{
+    const data=messages.find(m=>m.role==='tool');
+    if (!data) {
+      brief=messages[0].content;
+      return {fullText:'',calls:[{id:'pace',name:'design_board',args:{fromReplay:true,pace:'shorter'}}]};
+    }
+    feedback=JSON.parse(data.content).boardDraft;
+    return {fullText:'Review the shorter route.',calls:[]};
+  };
+  const draft=await s.send('Please try the shorter variant of my last replay.',target);
+  assert.match(brief,/"pace":"shorter"/);
+  assert.equal(feedback.meanFrames,chosen.meanFrames);
+  assert.equal(feedback.pace,'shorter');
+  assert.deepEqual(draft.creationPlan.steps[0].action.params.board,chosen.board);
+  assert.deepEqual(s.writes,[]);
+});
+
+for (const [genre,tape,prompt] of [
+  ['snake',Array(90).fill(8),'从实玩生成较短关卡'],
+  ['racing',[1,...Array(129).fill(0)],'Build a shorter track from replays'],
+]) test(genre+' local pace requests use the latest study and never silently substitute a layout',async t=>{
+  const {games,agent,send,writes}=studio(t);
+  const game=games.get('one');
+  Object.assign(game,{genre,config:structuredClone(getTemplate(genre).config)});
+  const report=await agent.runEditorTool('compare_feel',{
+    gameId:'one',seed:42,recording:{updatedAt:game.updatedAt,tape},
+  },'s');
+  const study=report.boardStudy || report.sprint;
+  const {alternatives,...single}=study;
+  const race=genre==='racing';
+  const remember=(id,data)=>agent.memory.rememberReplay('s','one',game.updatedAt,null,[],id,
+    race?data:null,race?null:data);
+  remember('old',single);
+  const unavailable=await send(prompt,target);
+  assert.match(unavailable.reply,/没有该节奏/);
+  assert.ok(!unavailable.creationPlan);
+  remember('new',study);
+  const draft=await send(prompt,target);
+  const chosen=alternatives.find(v=>v.pace==='shorter');
+  const key=race?'track':'board';
+  assert.deepEqual(draft.creationPlan.steps[0].action.params[key],chosen[key]);
+  assert.deepEqual(writes,[]);
+});
+
+async function landingSession(t) {
+  const s=studio(t,true),game=s.games.get('one');
+  Object.assign(game,{genre:'platformer',config:structuredClone(getTemplate('platformer').config)});
+  const tape=Array.from({length:192},(_,i)=>i===50 || i===112 ? 6:2);
+  const record=()=>s.agent.runEditorTool('compare_feel',{
+    gameId:'one',seed:42,recording:{updatedAt:game.updatedAt,tape},
+  },'s');
+  return {...s,game,record,report:await record()};
+}
+
+test('a recorded landing stays scoped to its island across restart, preview, and approval',async t=>{
+  const s=await landingSession(t);
+  const {landings,replayId}=s.report;
+  const original=structuredClone(s.game);
+  assert.equal(landings.length,4);
+  assert.equal(landings[0].platform,2);
+  assert.equal(landings[0].trials[0].frame,152);
+  assert.equal(landings[0].trials[0].after.falls,0);
+  s.agent.memory.save();
+  const {send,service}=s.restart();
+  const draft=await send('从实玩修复落点',{...target,planEdit:{replayId,landing:3}});
+  assert.ok(draft.creationPlan,draft.reply);
+  const planId=draft.creationPlan.revision;
+  assert.deepEqual(draft.creationPlan.landing,landings[3]);
+  const preview=await service.rehearse({sessionId:'s',planId});
+  assert.ok(preview.ok,preview.error);
+  assert.equal(preview.landingProof.stages.length,3);
+  const expected=structuredClone(original.config);
+  expected.platform.landings={2:{extend:72,checkpoint:true}};
+  assert.deepEqual(preview.game.config,expected);
+  assert.deepEqual(s.writes,[]);
+  const result=await send('执行计划',{planId});
+  assert.equal(result.creationPlan.status,'completed',result.reply);
+  assert.deepEqual(s.games.get(result.currentGameId).config,expected);
+  assert.deepEqual(s.games.get('one'),original);
+  assert.deepEqual(s.writes,['create']);
+});
+
+test('only a recorded target can be selected and a stale landing cannot be refreshed onto another layout',async t=>{
+  const s=await landingSession(t);
+  await s.record();
+  const stale=await s.send('从实玩修复落点',{...target,planEdit:{replayId:s.report.replayId,landing:0}});
+  assert.match(stale.reply,/录制已更新/);
+  const other=await s.send('Repair landing 1',target);
+  assert.match(other.reply,/没有匹配/);
+  const draft=await s.send('保留第一跳，只修复第二个落点',target);
+  assert.equal(draft.creationPlan.landing.added,58);
+  const changed=await s.send('更新',{planId:draft.creationPlan.revision,planEdit:{index:0,params:{platform:1,extend:70,checkpoint:true}}});
+  assert.match(changed.reply,/已锁定/);
+  await s.db.update('one',{name:'new version'});
+  const refresh=await s.send('更新计划版本',{planId:draft.creationPlan.revision});
+  assert.equal(refresh.creationPlan.status,'stale');
+  assert.deepEqual(s.writes,['one']);
+});
+
+test('the model can request a verified island but must wait for approval',async t=>{
+  const s=await landingSession(t);
+  let brief,observation;
+  s.agent.provider.apiKey='stub';
+  s.agent.provider.planTurn=async messages=>{
+    const data=messages.find(m=>m.role==='tool');
+    if(!data) {
+      brief=messages[0].content;
+      return {fullText:'',calls:[{id:'ledge',name:'design_landing',args:{platform:2}}]};
+    }
+    observation=JSON.parse(data.content).landing;
+    return {fullText:'Review the landing.',calls:[]};
+  };
+  const result=await s.send('Keep the first jump and repair the second landing from my replay.',target);
+  assert.ok(brief.includes('Verified design_landing options'));
+  assert.equal(observation.rescued,1);
+  assert.equal(result.creationPlan.landing.added,58);
+  assert.equal(result.creationPlan.landing.addFlag,false);
+  assert.deepEqual(s.writes,[]);
+});

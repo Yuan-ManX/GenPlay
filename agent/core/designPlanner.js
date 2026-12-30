@@ -1,10 +1,12 @@
+import { boardProblem } from '../../web/src/gameplay/board.js';
+import { validSprint } from '../../web/src/gameplay/sprint.js';
 import { extraTuning, openingProfiles } from '../../shared/opening.js';
 import { branchRule, creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
 import { scoreProblem } from '../../shared/weaveScore.js';
 import { companionGenres, isCompanion } from '../../web/src/gameplay/companion.js';
 import { arrangeRooms, roomSetProblem, roomDraft } from '../../shared/phaseRooms.js';
 import { composeMotion } from '../../shared/companion.js';
-import { briefSchema, designActions, designSchema } from '../../shared/design.js';
+import { briefSchema, designActions, designSchema, landingAction } from '../../shared/design.js';
 import { toolLabel } from '../../shared/genplay.js';
 import { getTemplate } from '../templates/gameTemplates.js';
 import { fieldError } from './actionContract.js';
@@ -14,34 +16,43 @@ import { runSession } from './agentKernel.js';
 // Target identity is assigned by the plan executor after the creator approves.
 export function designAction(agent, action, index) {
   const {name, params} = action;
-  const create = name === 'create_game' || name === 'weave_world';
+  const sprint=name==='design_sprint';
+  const board=name==='design_board',standalone=sprint || board;
+  const create = name === 'create_game' || name === 'weave_world' || (standalone && action.fresh===true);
   const fork = name==='forge_resonance';
-  const tool = Object.hasOwn(designActions,name) && agent.tools.get(name);
-  const problem = !tool || ((create || fork) && index !== 0) ? '此步骤不可用。'
-    : fieldError(designActions[name],params)
+  const landing=name==='design_landing';
+  const contract=landing ? landingAction : Object.hasOwn(designActions,name) && designActions[name];
+  const tool = contract && agent.tools.get(name);
+  const problem = !tool || ((create || fork || standalone || landing) && index !== 0) ? '此步骤不可用。'
+    : fieldError(contract,params)
       || fieldError(tool.parameters,create ? params : {...params,gameId:'selected'})
       || (name==='create_game' && params.resonance && ruleProblem(params.genre,params.resonance))
+      || (board && boardProblem(params.board))
+      || (sprint && !validSprint(params.track) && '每排需要一枚晶体和至少一辆对手车。')
       || (name==='design_rooms' && roomSetProblem(params.rooms))
       || (name==='animate_companion' && !isCompanion(params.spec) && '关键帧须从 0 到 100 依次排列。')
       || (fork && ruleProblem(action.genre,params))
       || (name==='weave_world' && scoreProblem(params.rules,params.melody))
       || (!Object.keys(params).length && name === 'tweak_params' ? '请提供调整数值。' : null)
       || (Object.values(params).some(v=>typeof v==='string' && !v.trim()) ? '请填写完整参数。' : null);
-  return {name,params:structuredClone(params),create,problem};
+  return {name,params:structuredClone(standalone && create ? {...params,fresh:true} : params),create,problem};
 }
 
 export function compileDesign(agent, proposal, game, previousTrial) {
   const error = fieldError(designSchema,proposal);
   if (error) return {error};
   const {create_game:create, weave_world:weave, forge_resonance:fork, tweak_params:tuning} = proposal;
-  if ([create,weave,fork].filter(Boolean).length>1) return {error:'Choose only one creation tool.'};
-  if (!create && !weave && !game) return {error:'Choose create_game or weave_world to start a new game.'};
+  const sprint=proposal.design_sprint,board=proposal.design_board?.board;
+  if(board && ((game && game.genre!==board.kind) || tuning || proposal.design_rooms)) return {error:'请选择贪吃蛇或打砖块作品。'};
+  if (sprint && ((game && game.genre!=='racing') || tuning || proposal.design_rooms)) return {error:'请选择赛车作品。'};
+  if ([create,weave,fork,sprint,board].filter(Boolean).length>1) return {error:'Choose only one creation tool.'};
+  if (!create && !weave && !sprint && !board && !game) return {error:'Choose create_game or weave_world to start a new game.'};
   if (!Object.keys(proposal).length) return {error:'Include a design action.'};
   if ((weave || (!create && game?.genre==='weave')) && proposal.apply_style_theme) return {error:'Use sky for a Weave world.'};
   if (proposal.design_rooms && (weave || (create?.genre ?? game?.genre)!=='adventure')) {
     return {error:'请选择收集探险作品。'};
   }
-  if (proposal.animate_companion && !companionGenres.includes(weave ? 'weave' : create?.genre ?? game?.genre)) {
+  if (proposal.animate_companion && !companionGenres.includes(weave ? 'weave' : sprint ? 'racing' : board?.kind ?? create?.genre ?? game?.genre)) {
     return {error:'当前玩法暂不支持动态伙伴。'};
   }
   if (tuning) {
@@ -82,8 +93,9 @@ export function compileDesign(agent, proposal, game, previousTrial) {
   for (const name of Object.keys(designActions)) {
     if (!Object.hasOwn(design,name)) continue;
     const action = {name,params:design[name]};
+    if (name==='design_sprint' || name==='design_board') action.fresh=!game;
     if (name==='forge_resonance') action.genre=game.genre;
-    if (name==='animate_companion') action.genre=weave ? 'weave' : create?.genre ?? game?.genre;
+    if (name==='animate_companion') action.genre=weave ? 'weave' : sprint ? 'racing' : board?.kind ?? create?.genre ?? game?.genre;
     const {problem} = designAction(agent,action,steps.length);
     if (problem) return {error:name + ' ' + problem};
     steps.push({text:toolLabel(name),status:'pending',action});
@@ -140,6 +152,7 @@ export async function draftDesign(agent,{brief,game,previousTrial,signal,genre,t
       'For requested campaign chains use create_game.resonance on new games or forge_resonance on existing games. On a branch specify only fields the creator wants changed.',
       'Weave rules can require a previous event within two beats (after), remember a mark on run completion (remember), and gate later runs on it (requires). Pair each required mark with an attainable earning rule. Sync rule sky, voice and motion with gameplay.',
       'Use weave_world for a musical star map with event rules. Map actions to effects, sounds and motion.',
+      'Use design_board for a custom snake pond or breakout forge, without create_game or tweak_params. Preserve a clear three-cell spawn at x=10..12, y=8 and both paired gates in a pond.',
       'For a 3D diorama include view with sky dusk, tide or frost. Set move to glide or follow for replay. On an existing board, view alone preserves the layout. Include count when creating a new board.',
       'For adventure levels use design_rooms with seed and count or supply rooms of 5 rows x 9 tiles. @ start, > exit, . floor, # wall, * crystal, o switch, A amber gate, B tide gate. Start amber. Collect all crystals then exit.',
       'For requested companions use animate_companion, optional event and clip in frames at 60fps with ordered keys at 0 to 100 percent. Available on adventure, shooter, platformer, racing, breakout, snake and weave.',
