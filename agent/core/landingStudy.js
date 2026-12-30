@@ -73,7 +73,7 @@ function compare(a,b,edit) {
     const hit=b.landed.find(t=>t.stage===stage && t.platform===miss.target &&
       (mechanic==='width' ? t.frame===miss.edge.frame : t.frame>miss.takeoff && t.frame<=miss.fall+90));
     if(!hit || hit.margin<1 || b.losses.some(f=>f>=miss.takeoff && f<=hit.frame)) continue;
-    return {...result,rescued:true,frame:hit.frame,margin:hit.margin,takeoff:miss.takeoff,fall:miss.fall,
+    return {...result,rescued:true,event:miss.source,frame:hit.frame,margin:hit.margin,takeoff:miss.takeoff,fall:miss.fall,
       ...(miss.edge && {short:miss.edge.short})};
   }
   return result;

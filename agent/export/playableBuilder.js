@@ -146,6 +146,9 @@ export async function buildPlayableHtml(game) {
         art+=toScriptScope(await readFile(path.join(GAMEPLAY_DIR,helper+'.js'),'utf8'),helper)+'\n';
       }
     }
+    if (genre==='snake' || genre==='breakout') {
+      for (const file of ['board','boardArt']) art+=toScriptScope(await readFile(path.join(GAMEPLAY_DIR,file+'.js'),'utf8'),file)+'\n';
+    }
     if (genre==='adventure') {
       for (const file of ['phaseGrid','diorama']) art+=toScriptScope(await readFile(path.join(GAMEPLAY_DIR,file+'.js'),'utf8'),file)+'\n';
     }
@@ -376,6 +379,8 @@ ${engine}
 
   var touchHint = {
     platformer:'按住方向键移动，连按两次跳跃。落在旗点可从那里重试。',
+    snake:'点按目标方向转向，避开障碍与自身。',
+    breakout:'点按发射，左右拖动球拍。',
     racing:GAME.config.sprint ? '左右换道，收集三枚能量晶体抵挡一次碰撞。穿过 18 道车流。' : '点按两侧换道，避开车流。',
     shooter:'拖动飞行，擦弹蓄能。点脉冲清屏，击破母舰后点选改装。',
     adventure:GAME.config.phaseRooms ? '拖动移动，踩换相台切换门，点 ? 查看路线。' : '拖动移动，点冲刺穿越守卫。集齐水晶后进入传送门。'
@@ -571,6 +576,8 @@ ${engine}
   window.addEventListener('keydown', function (event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.code === 'KeyP' && !event.repeat && !KEYMAP[event.key]) { pauseButton.click(); return; }
+    if (over && !event.repeat && (GAME.genre==='snake' || GAME.genre==='breakout') &&
+        (event.key===' ' || event.key==='Enter')) { event.preventDefault(); reset(); return; }
     var action = KEYMAP[event.key];
     if (!action) return;
     event.preventDefault();
@@ -605,14 +612,14 @@ ${engine}
   // Touch pad: maps pad buttons to engine action names so mobile players can
   // control the game without a physical keyboard. The action button presses
   // both jump and shoot so it works across every genre.
-  var padMap = { up: ['up'], down: ['down'], left: ['left'], right: ['right'], action: ['jump', 'shoot'] };
+  var padMap = { up: ['up'], down: ['down'], left: ['left'], right: ['right'], action: GAME.genre==='breakout' ? ['launch'] : ['jump', 'shoot'] };
   document.querySelectorAll('#gp-pad button').forEach(function (button) {
     var actions = padMap[button.dataset.key] || [button.dataset.key];
     var pressed = false;
     var down = function (event) {
       event.preventDefault();
       AUDIO.unlock();
-      if (over && (actions.indexOf('shoot') !== -1 || actions.indexOf('confirm') !== -1)) { reset(); return; }
+      if (over && (actions.indexOf('launch') !== -1 || actions.indexOf('shoot') !== -1 || actions.indexOf('confirm') !== -1)) { reset(); return; }
       if (paused) return;
       pressed = true;
       button.setPointerCapture(event.pointerId);

@@ -1,3 +1,4 @@
+import { practiceStart } from '../../web/src/gameplay/practice.js';
 import { randomUUID } from 'node:crypto';
 import { simulate } from './playTest.js';
 import { supportsTrial, trialSeed } from '../../web/src/gameplay/trials.js';
@@ -34,7 +35,7 @@ export function compareFeelTool({ gameService, memory }) {
         mode: { type:'string', enum:['demo','record','recap','guide','echo'] },
       },
     },
-    async execute({ gameId, seed = trialSeed, mode = 'demo', sessionId, recording, signal }) {
+    async execute({ gameId, seed = trialSeed, mode = 'demo', sessionId, recording, signal, onProgress }) {
       const game = await gameService.getById(gameId);
       if (!game) return { ok: false, error: '未找到要对比的作品' };
       if (!supportsTrial(game.genre)) return { ok: false, error: '一局三变支持射击、冒险、平台跳跃、赛车、打砖块和贪吃蛇。当前作品可以使用自动试玩。' };
@@ -59,11 +60,15 @@ export function compareFeelTool({ gameService, memory }) {
         if (!recording?.updatedAt || recording.updatedAt !== game.updatedAt) return { ok:false, error:'原作已更新，请重新打开录制。' };
         const previous = recording.previous ?? [];
         if (!Array.isArray(previous) || previous.length >= maxRounds) return { ok:false, error:'每组最多录制三局。' };
-        recordings = [...previous, { seed, tape:recording.tape }];
+        recordings = [...previous, { seed, tape:recording.tape, practice:recording.practice }];
         if (!validRounds(game.genre, recordings)) return { ok:false, error:'每局需 1 至 600 帧有效操作，各局种子不能重复。' };
-        recordings = recordings.map(({seed,tape}) => ({ seed, tape }));
+        try {
+          recordings=recordings.map(({seed,tape,practice})=>({
+            seed,tape,practice:practiceStart(game.genre,game.config,practice),
+          }));
+        } catch(error) { return {ok:false,error:error.message}; }
       }
-      const {openingEvidence,...report} = await simulate({ genre: game.genre, config: game.config, seed: seed >>> 0, compare: true, recordings },signal);
+      const {openingEvidence,...report} = await simulate({ genre: game.genre, config: game.config, seed: seed >>> 0, compare: true, recordings },signal,onProgress);
       const { results, divergence } = report;
       const detail = results.map(r => `${r.title}（${r.label} ${r.value}）得 ${r.score} 分，${(r.frame / 60).toFixed(2)} 秒时${r.status}`);
       const pivot = divergence ? `第 ${divergence} 帧首次出现分数或胜负差异。` : '本次分数和胜负一致，可以接手再试。';
@@ -73,10 +78,10 @@ export function compareFeelTool({ gameService, memory }) {
         const { advice } = report;
         const guide = advice.text + '\n' + (advice.move ? '一招之差 · 原版试演　' : '') + advice.next;
         const summary = recap + '\n' + guide;
-        const replayId=(openingEvidence || report.branches.length) && sessionId && memory?.rememberReplay ? randomUUID() : undefined;
+        const replayId=(openingEvidence || report.branches.length || report.sprint || report.boardStudy || report.landings?.length) && sessionId && memory?.rememberReplay ? randomUUID() : undefined;
         if (sessionId) {
           if (openingEvidence && replayId) openingEvidence.id=replayId;
-          memory?.rememberReplay?.(sessionId,gameId,recording.updatedAt,openingEvidence,report.branches,replayId);
+          memory?.rememberReplay?.(sessionId,gameId,recording.updatedAt,openingEvidence,report.branches,replayId,report.sprint,report.boardStudy,report.landings);
           recent.delete(cacheKey);
           recent.set(cacheKey, { sessionId, updatedAt:game.updatedAt, summary, guide, echo:structuredClone(report.echo) });
           if (recent.size > 64) recent.delete(recent.keys().next().value);
