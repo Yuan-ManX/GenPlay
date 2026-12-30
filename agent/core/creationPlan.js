@@ -50,6 +50,40 @@ function splitSteps(text) {
   return parts;
 }
 
+function landingBrief(prompt) {
+  if (['从实玩修复落点','repair landing from replays','リプレイから着地を調整',
+    '리플레이로 착지 조정','ajustar aterrizaje con repeticiones'].includes(prompt)) return {};
+  const zh=prompt.match(/^(?:保留第一跳[，, ]*)?(?:只)?(?:修复|调整|加宽)第([一二三四五六七八九]|\d+)个?落点([，, ]*(?:加|添加)检查点)?$/);
+  const en=prompt.match(/^repair landing (\d+)( with checkpoint)?$/);
+  const match=zh || en;
+  if (!match) return null;
+  const platform=Number(match[1]) || '一二三四五六七八九'.indexOf(match[1])+1;
+  if(prompt.startsWith('保留第一跳') && platform===1) return {conflict:true};
+  return {platform,...(match[2] && {checkpoint:true})};
+}
+
+function boardBrief(text) {
+  const prompt=text.trim().toLowerCase().replace(/[。！!]$/,'');
+  if (['从实玩生成较短关卡','evolve a shorter board from replays'].includes(prompt)) return {fromReplay:true,pace:'shorter'};
+  if (['从实玩生成较长关卡','evolve a longer board from replays'].includes(prompt)) return {fromReplay:true,pace:'longer'};
+  if (prompt==='编排当前关卡') return {fresh:false};
+  if (['从实玩生成关卡','按实玩进化关卡','evolve board from replays','リプレイから盤面を生成',
+    '리플레이로 보드 만들기','crear tablero con repeticiones'].includes(prompt)) return {fromReplay:true};
+  const match=prompt.match(/^(?:(?:请)?(?:创建|新建|生成|设计)?(?:一款|一个)?|(?:build|create|generate|design) (?:a )?)(潮门灵蛇|潮汐贪吃蛇|星炉弹球|连锁打砖块|lotus gates|star forge|蓮の門|星の炉|연꽃 문|별의 화로|puertas de loto|forja estelar)(?:[，, ]*(?:种子|seed)\s*[:：=]?\s*(\d+))?$/);
+  if (match) return {fresh:true,genre:/潮|lotus|蓮|연꽃|loto/.test(match[1])?'snake':'breakout',seed:Number(match[2] ?? 4399)};
+}
+
+function sprintBrief(text) {
+  const prompt=text.trim().toLowerCase().replace(/[。！!]$/,'');
+  if (['从实玩生成较短赛道','build a shorter track from replays'].includes(prompt)) return {fromReplay:true,pace:'shorter'};
+  if (['从实玩生成较长赛道','build a longer track from replays'].includes(prompt)) return {fromReplay:true,pace:'longer'};
+  if (prompt==='设计当前赛道') return {fresh:false};
+  if (['从实玩生成赛道','按实玩设计赛道','build track from replays','リプレイからコースを作成',
+    '리플레이로 트랙 만들기','crear pista desde repeticiones'].includes(prompt)) return {fromReplay:true};
+  const match=prompt.match(/^(?:(?:请)?(?:创建|新建|生成|设计)?(?:一条|一个)?(?:落日赛道|飞驰赛道|落日飞驰|赛车赛道)|(?:(?:build|create|design|generate) )?(?:a )?(?:sunset sprint|sprint track)|夕暮れのレース|노을 레이스|carrera al atardecer)(?:[，, ]*(?:种子|seed)\s*[:：=]?\s*(\d+))?$/);
+  return match ? {fresh:true,seed:Number(match[1] ?? 4399)} : null;
+}
+
 function roomsBrief(text) {
   const raw=text.toLowerCase().replace(/[。！!]$/,'').replace(/３Ｄ/g,'3d');
   if (['优化守卫路线','调整巡逻路线','tune patrols','optimize patrols','巡回ルートを調整','순찰 경로 조정','ajustar patrullas'].includes(raw)) {
@@ -254,26 +288,45 @@ function snapshot(plan) {
 // The model and local commands can both offer an editable draft. A study
 // never replaces unfinished work or gives a model permission to run a plan.
 export async function proposeStudy(agent,{sessionId,emit,signal},result) {
-  const {opening,branch,motion,roomDraft,gameId,sourceVersion}=result;
-  if (signal?.aborted || (!opening?.choice && !branch && !motion && !roomDraft)) return {};
+  const {opening,branch,motion,roomDraft,sprint,boardDraft,landing,gameId,sourceVersion}=result;
+  const fresh=sprint?.fresh || boardDraft?.fresh;
+  if (signal?.aborted || (!opening?.choice && !branch && !motion && !roomDraft && !sprint && !boardDraft && !landing)) return {};
   const active=agent.memory.getPlan(sessionId);
   if (active && !['completed','cancelled'].includes(active.status)) return {error:'请先试玩或取消当前计划。'};
-  const game=await agent.gameService.getById(gameId);
-  if (!game || (game.updatedAt ?? null)!==sourceVersion) return {error:'计划或作品已更新，请核对后再试玩。'};
+  const game=fresh ? null : await agent.gameService.getById(gameId);
+  if (!fresh && (!game || (game.updatedAt ?? null)!==sourceVersion)) return {error:'计划或作品已更新，请核对后再试玩。'};
   if (signal?.aborted) return {};
   if (result.replayId && result.replayId!==agent.memory.getReplay(sessionId,gameId,sourceVersion)?.id) {
     return {error:'录制已更新，请重新查看回放。'};
   }
-  const design=roomDraft ? {design_rooms:roomDraft,...(motion && {animate_companion:{spec:motion}}),play_test:{duration:8,seed:42}} :
+  const layout=sprint ? {design_sprint:{track:sprint.track}} : boardDraft && {design_board:{board:boardDraft.board}};
+  const design=landing ? {play_test:{duration:10,seed:42}} : layout ? {...layout,...(motion && {animate_companion:{spec:motion}}),play_test:{duration:15,seed:42}} :
+    roomDraft ? {design_rooms:roomDraft,...(motion && {animate_companion:{spec:motion}}),play_test:{duration:8,seed:42}} :
     motion ? {animate_companion:{spec:motion},play_test:{duration:8,seed:42}} :
     branch ? {forge_resonance:branch.rule,play_test:{seed:branch.simulation.seed,duration:15}} :
     {tweak_params:{[opening.param]:opening.choice.value},play_test:{seed:opening.base.seed,duration:10}};
   const {steps,error}=compileDesign(agent,design,game);
   if (error) return {error};
   const plan={id:randomUUID(),revision:randomUUID(),status:'ready',steps,...(branch ? {branch} : opening ? {opening} : {})};
+  if (landing) {
+    const {platform,extend,checkpoint}=landing;
+    const action={name:'design_landing',params:{platform,extend,checkpoint}};
+    const {problem}=designAction(agent,action,0);
+    if(problem) return {error:problem};
+    steps.unshift({text:toolLabel(action.name),status:'pending',action});
+    plan.landing=landing;
+  }
   if (roomDraft && result.tileFix) plan.tileFix=result.tileFix;
   if (roomDraft && result.patrol) plan.patrol=result.patrol;
-  bind(plan,game);
+  if (boardDraft?.trials) {
+    const {trials,count,tiles,authored,pace,meanFrames}=boardDraft;
+    plan.boardStudy={trials,count,tiles,authored,pace,meanFrames};
+  }
+  if (sprint?.trials) {
+    const {trials,count,rescued,changedRows,pace,meanFrames}=sprint;
+    plan.sprint={trials,count,rescued,changedRows,pace,meanFrames};
+  }
+  if (game) bind(plan,game);
   agent.planMemory.clear(sessionId);
   agent.memory.setPlan(sessionId,plan);
   const creationPlan=snapshot(plan);
@@ -293,14 +346,17 @@ export async function runCreationPlan(agent, request) {
   const motion=motionBrief(prompt);
   const parts = splitSteps(text.replace(previewPrefix,''));
   const combinedMotion=parts.length===2 && motionBrief(parts[1]);
+  const sprint=parts.length===1 || combinedMotion ? sprintBrief(parts[0] || '') : null;
+  const board=parts.length===1 || combinedMotion ? boardBrief(parts[0] || '') : null;
   let rooms=parts.length===1 || combinedMotion ? roomsBrief(parts[0] || '') : null;
   if (!rooms && focusGameId && /^(?:生成|设计|添加)\s*(?:\d+\s*个)?(?:程序化)?关卡(?:[，, ]+种子\s*\d+)?$|^generate (?:\d+ )?(?:procedural )?levels?$/i.test(prompt)) {
     const game=await agent.gameService.getById(focusGameId);
     if (game?.genre==='adventure') rooms={fields:{count:Number(prompt.match(/\d+(?=\s*(?:个|levels?|procedural))/)?.[0] ?? 3),
       seed:Number(prompt.match(/种子\s*(\d+)/)?.[1] ?? 42)}};
   }
-  const named=commands.get(prompt) || (rooms && 'rooms') || (motion && 'motion');
-  const fromReplay=(named==='recordedOpening' || named==='branch') && typeof patch?.replayId==='string';
+  const landing=landingBrief(prompt);
+  const named=commands.get(prompt) || (landing && 'landing') || (board && 'board') || (sprint && 'sprint') || (rooms && 'rooms') || (motion && 'motion');
+  const fromReplay=(named==='landing' || named==='recordedOpening' || named==='branch' || board?.fromReplay || sprint?.fromReplay) && typeof patch?.replayId==='string';
   // The board editor can send an unsaved layout for a read-only trial.
   // It supplies no project identity, scores or execution flags.
   const fromBoard=rooms?.fields?.tunePatrols && !request.planId && patch?.patrolStudy;
@@ -320,12 +376,13 @@ export async function runCreationPlan(agent, request) {
   if ((command==='patch' && !request.planId) || (request.planId && (!command || request.planId !== plan?.revision))) {
     return finish('旧计划已失效，请核对最新进度。');
   }
-  if (command==='rooms' || command==='motion' || command==='opening' || command==='recordedOpening' || command==='branch') {
+  if (command==='landing' || command==='board' || command==='sprint' || command==='rooms' || command==='motion' || command==='opening' || command==='recordedOpening' || command==='branch') {
     if (plan && !['completed','cancelled'].includes(plan.status)) return finish('请先试玩或取消当前计划。');
     plan=null;
     if (combinedMotion?.duration!=null && (combinedMotion.duration<12 || combinedMotion.duration>150)) {
       return finish('动作时长须在 0.2 到 2.5 秒之间。');
     }
+    if (landing?.conflict) return finish('第一跳已锁定，请选择其他落点。');
     if (command==='rooms') {
       if (fromBoard) {
         if (fieldError(designActions.design_rooms,fromBoard)) return finish('请检查地图设置。');
@@ -346,11 +403,31 @@ export async function runCreationPlan(agent, request) {
         return finish('已生成房间草稿，可绘制地图或试演。');
       }
     }
-    if (!focusGameId) return finish('请先选中作品。');
+    const fresh=board?.fresh || sprint?.fresh;
+    if (!focusGameId && !fresh) return finish('请先选中作品。');
+    if ((board ?? sprint)?.seed>0xffffffff) return finish('种子超出范围。');
     if (motion?.duration!=null && (motion.duration<12 || motion.duration>150)) {
       return finish('动作时长须在 0.2 到 2.5 秒之间。');
     }
-    const result=command==='rooms'
+    const layout=board ?? sprint;
+    if ((landing || layout?.fromReplay) && fromReplay) {
+      const game=await agent.gameService.getById(focusGameId);
+      const group=game && agent.memory.getReplay(sessionId,focusGameId,game.updatedAt);
+      if (group?.id!==patch.replayId) return finish('录制已更新，请重新查看回放。');
+      if (landing) {
+        const choice=group.landings?.[patch.landing];
+        if (!Number.isInteger(patch.landing) || !choice) return finish('录制已更新，请重新查看回放。');
+        const {platform,extend,checkpoint}=choice;
+        Object.assign(landing,{platform,extend,checkpoint});
+      } else if (patch.pace!==undefined) layout.pace=patch.pace;
+    }
+    const result=command==='landing'
+      ? await turn.call('design_landing',{gameId:focusGameId,...landing})
+      : command==='board'
+      ? await turn.call('design_board',board.fresh ? board : {gameId:focusGameId,...board})
+      : command==='sprint'
+      ? await turn.call('design_sprint',sprint.fresh ? sprint : {gameId:focusGameId,...sprint})
+      : command==='rooms'
       ? await turn.call('design_rooms',{gameId:focusGameId,...rooms.fields})
       : command==='motion'
       ? await turn.call('animate_companion',{gameId:focusGameId,...motion})
@@ -362,8 +439,8 @@ export async function runCreationPlan(agent, request) {
     if (fromReplay && result.ok && result.replayId!==patch.replayId) {
       return finish('录制已更新，请重新查看回放。');
     }
-    if (result.roomDraft && combinedMotion) {
-      const source=await agent.gameService.getById(focusGameId);
+    if ((result.boardDraft || result.sprint || result.roomDraft) && combinedMotion) {
+      const source=fresh ? null : await agent.gameService.getById(focusGameId);
       result.motion=composeMotion(source?.config?.companion,combinedMotion);
     }
     const proposal=await proposeStudy(agent,request,result);
@@ -411,6 +488,9 @@ export async function runCreationPlan(agent, request) {
       return finish('已取消剩余步骤。已完成的修改保留。');
     }
     if (plan.steps.some(s=>s.status==='running')) return finish('上次运行中断，无法确认该步是否已写入。请核对作品，取消计划后重新安排剩余步骤。');
+    if (plan.landing && (command==='patch' || command==='edit')) {
+      return finish('落点方案已锁定。如需调整，请取消计划并重新选择。');
+    }
     if (command === 'patch') {
       if (patch?.patrol) {
         if (plan.gameId && focusGameId && plan.gameId!==focusGameId) return finish('请切回计划作品。');
@@ -449,6 +529,7 @@ export async function runCreationPlan(agent, request) {
       const step = Number.isInteger(i) && plan.steps[i];
       if (!step?.action || step.status==='done') return finish('只能调整待执行的设计参数。');
       const action = {...step.action,params:patch.params};
+      if (action.name==='design_board' && action.params?.board?.kind!==step.action.params.board.kind) return finish('请选择贪吃蛇或打砖块作品。');
       const {problem} = designAction(agent,action,i);
       if (problem) return finish('请检查参数。' + problem);
       // Recheck dependent tuning if a genre or actor field changes.
@@ -466,6 +547,8 @@ export async function runCreationPlan(agent, request) {
       delete plan.branch;
       delete plan.tileFix;
       delete plan.patrol;
+      delete plan.sprint;
+      delete plan.boardStudy;
       plan.steps[i] = {text:toolLabel(action.name),status:'pending',action};
       if (plan.status!=='stale') plan.status='ready';
       checkpoint();
@@ -479,6 +562,8 @@ export async function runCreationPlan(agent, request) {
       delete plan.branch;
       delete plan.tileFix;
       delete plan.patrol;
+      delete plan.sprint;
+      delete plan.boardStudy;
       plan.steps[i] = makeStep(agent,edit[2],i);
       if (i===0 && creates.has(agent.planner.detectIntent(edit[2],[]).name)) {
         delete plan.gameId; delete plan.gameName; delete plan.version;
@@ -499,11 +584,18 @@ export async function runCreationPlan(agent, request) {
     const target = plan.gameId || focusGameId;
     const game = target && await agent.gameService?.getById(target);
     if (!game) return finish('请选中要执行计划的作品。');
+    if (plan.landing && first.name==='design_landing' && (game.updatedAt ?? null)!==plan.version) {
+      plan.status='stale';
+      checkpoint();
+      return finish('原作已更新，请取消计划并重新录制落点。');
+    }
     if (command === 'refresh') {
       delete plan.opening;
       delete plan.branch;
       delete plan.tileFix;
       delete plan.patrol;
+      delete plan.sprint;
+      delete plan.boardStudy;
       bind(plan,game);
       plan.status = 'ready';
       checkpoint();
@@ -514,6 +606,8 @@ export async function runCreationPlan(agent, request) {
       delete plan.branch;
       delete plan.tileFix;
       delete plan.patrol;
+      delete plan.sprint;
+      delete plan.boardStudy;
       plan.status = 'stale';
       checkpoint();
       return finish('作品在计划外发生了修改。核对后可选择「更新计划版本」，再继续剩余步骤。');
@@ -562,7 +656,7 @@ export async function runCreationPlan(agent, request) {
     }
     // A read that overlaps another edit must never adopt that edit's version.
     if (name === 'run_game') plan.version = result.version ?? null;
-    else if (create || name==='forge_resonance' || (MODIFYING_TOOLS.has(name) && !result.readOnly)) {
+    else if (create || name==='design_landing' || name==='forge_resonance' || name==='design_board' || name==='design_sprint' || (MODIFYING_TOOLS.has(name) && !result.readOnly)) {
       const current = result.game || (create && await agent.gameService?.getById(result.gameId));
       if (!current?.id) { step.status = 'running'; break; }
       bind(plan,current);

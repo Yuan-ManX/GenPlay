@@ -5,7 +5,7 @@ import { resonanceEvents } from '../../web/src/gameplay/resonance.js';
 // Scan only the submitted runs. First and return visits use identical inputs,
 // but the second visit inherits just the stages lit during the first.
 function replay(genre,config,round,beacons) {
-  const lane=createLane(genre,{config,beacons},round.seed);
+  const lane=createLane(genre,{config,beacons,practice:round.practice},round.seed);
   const state=lane.state;
   let first=null;
   for (const [i,input] of round.inputs.entries()) {
@@ -38,8 +38,8 @@ function design({chain,frames},index) {
 export function studyBranches({genre,config,recordings}) {
   if (!Object.hasOwn(resonanceEvents,genre) || config.resonance?.mode==='off') return [];
   const actions=actionsFor(genre);
-  const rounds=recordings.map(({seed,tape})=>{
-    const round={seed,inputs:tape.map(mask=>decodeInput(actions,mask))};
+  const rounds=recordings.map(({seed,tape,practice})=>{
+    const round={seed,practice,inputs:tape.map(mask=>decodeInput(actions,mask))};
     round.base=replay(genre,config,round);
     return round;
   });
@@ -71,7 +71,7 @@ export function studyBranches({genre,config,recordings}) {
         reject=true;
         break;
       }
-      trials.push({seed:round.seed,first:start.first,returnFirst:back?.first ?? null,lit:start.lit});
+      trials.push({seed:round.seed,...(round.practice && {practice:round.practice}),first:start.first,returnFirst:back?.first ?? null,lit:start.lit});
     }
     if (reject || !trials.some(t=>t.returnFirst!==null)) continue;
     options.push({rule,trials,observed:pattern.visits,count:pattern.count});
