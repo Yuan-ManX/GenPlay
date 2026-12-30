@@ -1,4 +1,4 @@
-import { relayEvent, withResonance } from './resonance.js';
+import { relayEvent, withResonance, cueStrength, pushScene, scenePoint } from './resonance.js';
 import { DEFAULT_KEYS, clamp, hit } from './engine.js';
 import { disc, poly, glow, label, panel, sparks, tickFx, drawFx, meters, arcadeAudio, banner, jewel } from './arcade.js';
 
@@ -187,7 +187,10 @@ export default withResonance('shooter',{
     if(s.phase==='refit') {
       if(!dragging && !right && x>=53 && x<587 && y>=147 && y<274) refit(s,Math.floor((x-53)/178));
     } else if(right || (!dragging && x>470 && y<57)) s.trigger=true;
-    else s.target={x,y};
+    else {
+      const [wx,wy]=scenePoint(s,x,y);
+      s.target={x:wx,y:wy};
+    }
   },
   audio:arcadeAudio,
   spawnEntity(s) {
@@ -223,7 +226,7 @@ export default withResonance('shooter',{
     const pulse=press && s.energy>=100;
     if(pulse) {
       s.shots=[]; s.beams=[]; s.pulse=24;
-      s.energy=0; relayEvent(s,'pulse'); s.hurt=Math.max(60,s.hurt); s.sound='onJump';
+      s.energy=0; s.hurt=Math.max(60,s.hurt); s.sound='onJump';
     }
     if(s.pulse) s.pulse--;
     if(s.frame%s.fireRate===0) {
@@ -233,6 +236,7 @@ export default withResonance('shooter',{
       }
     }
     s.frame++; s.time++;
+    if(pulse) relayEvent(s,'pulse');
     if(s.corridor && s.frame>=s.corridor.until) s.corridor=null;
     if(s.frame%5===0) s.energy=Math.min(100,s.energy+1);
     fleet(s,()=>this.random());
@@ -284,7 +288,7 @@ function orbit(c,s) {
   }
 }
 
-function fighter(c,x,y,frame,unit='player',flash=false) {
+function fighter(c,x,y,frame,unit='player',flash=false,pose=0) {
   const ally=unit==='player',boss=unit==='boss',gun=unit==='gun';
   const scale=boss?2.7:unit==='tank'?1.12:ally?1:.72;
   c.save(); c.translate(x,y); c.scale(scale,ally?scale:-scale);
@@ -293,7 +297,8 @@ function fighter(c,x,y,frame,unit='player',flash=false) {
   glow(c,0,5,30,ally?'#00bfff80':'#fc43645e');
   for(const dir of [-1,1]) {
     c.save(); c.scale(dir,1);
-    const jet=20+4*Math.cos(frame*.5);
+    c.rotate(-.24*pose);
+    const jet=20+4*Math.cos(frame*.5)+16*pose;
     poly(c,ally?'#32eaff':'#ff8831',3,9,7,jet,10,10);
     poly(c,'#fff',4,8,7,jet-5,9,9);
     poly(c,ink,1,-14,10,-3,15,-7,20,12,7,10,2,16);
@@ -319,6 +324,7 @@ function fighter(c,x,y,frame,unit='player',flash=false) {
 
 function renderFleet(s,c,tr) {
   const p=s.player, px=p.x+17,py=p.y+17;
+  c.save(); pushScene(s,c);
   orbit(c,s);
   for(const b of s.beams) {
     const blast=b.life<=26;
@@ -354,9 +360,10 @@ function renderFleet(s,c,tr) {
     c.beginPath(); c.arc(px,py,(24-s.pulse)*24,0,Math.PI*2); c.stroke();
   }
   if(s.hurt) disc(c,px,py,24,'#77efff44');
-  if(!s.hurt || s.hurt%8<6) fighter(c,px,py,s.frame);
+  if(!s.hurt || s.hurt%8<6) fighter(c,px,py,s.frame,'player',false,cueStrength(s,'actorDelay'));
   for(let i=0;i<s.wings;i++) for(const dir of [-1,1]) jewel(c,px+dir*(24+i*12),py+8,6,'#67fdfd');
   drawFx(c,s);
+  c.restore();
   const boss=s.enemies.find(e=>e.type==='boss');
   meters(c,s,(boss?tr('母舰'):tr('星域'))+'  0'+s.level+'   /   03     '+String(s.score).padStart(6,'0'),
     tr('脉冲')+'  '+s.energy+'%',s.energy/100,s.energy>=100?'#65fff4':'#ffbc57');

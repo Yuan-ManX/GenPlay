@@ -1,0 +1,56 @@
+.branch-desk {border:0; padding:0; margin:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,29%); gap:18px; min-width:0}
+.branch-desk>div {min-width:0}
+.branch-settings,.branch-timeline {background:#1e1e21; border:1px solid #ffffff1a; padding:14px; border-radius:14px}
+.branch-settings {display:flex; flex-direction:column; gap:9px; font-size:13px; margin:9px 0}
+.branch-settings>b {font-size:15px; margin-bottom:4px}
+.branch-settings button,.branch-settings select {color:var(--text); background:#ffffff08; border:1px solid #ffffff23; padding:7px; border-radius:8px; min-width:0; font:500 13px system-ui; cursor:pointer}
+.branch-settings button:hover,.branch-settings select:hover {border-color:var(--accent)}
+.branch-settings select {width:100%}
+.branch-settings .weave-row strong {margin-right:auto}
+.branch-settings .weave-row button {width:30px; height:28px; padding:0}
+.branch-settings .relay-fields {grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px}
+.branch-settings .relay-fields label {color:var(--text-dim); font-size:12px}
+.branch-settings .relay-fields select {margin-top:3px}
+.branch-settings .relay-sequence select {flex-basis:64px}
+.branch-settings .relay-fields .relay-cue {font-size:12px}
+.branch-settings .branch-library {display:flex; gap:6px; margin-top:auto}
+.branch-library button {flex:1; color:var(--accent-light)}
+.branch-desk .branch-settings small {font:500 12px/1.5 system-ui; letter-spacing:0; color:#c9c3bc}
+.branch-desk .trial-time {margin-top:9px; flex-wrap:wrap}
+.branch-desk .branch-listen {display:flex; gap:5px; align-items:center; cursor:pointer; font:500 12px system-ui; accent-color:var(--accent)}
+.branch-desk input[type=range] {margin:6px 0}
+.branch-desk .branch-timeline {padding:10px 14px; margin:6px 0}
+.branch-track {display:grid; grid-template-columns:84px minmax(0,1fr) 134px; gap:12px; font:500 12px system-ui; align-items:center; margin:5px 0; --ink:#ff9b50}
+.branch-track:nth-child(3) {--ink:#ffd07a}
+.branch-track:nth-child(4) {--ink:#d5adff}
+.branch-track:nth-child(5) {--ink:#6adfcb}
+.branch-track:nth-child(6) {--ink:#8cb7ff}
+.branch-track input[type=checkbox] {margin:0 5px 0 0; vertical-align:middle; accent-color:var(--ink)}
+.branch-track input:disabled {opacity:.4}
+.branch-track label {overflow-wrap:anywhere}
+.branch-track label {color:var(--ink)}
+.branch-marks {position:relative; height:21px; border-radius:5px; background:repeating-linear-gradient(90deg,#39393d 0 1px,#28292c 1px 5%)}
+.branch-marks button {position:absolute; width:12px; height:12px; background:var(--ink); transform:translate(-50%,4px) rotate(45deg); border:1px solid #0006; border-radius:3px; cursor:pointer; padding:0}
+.branch-marks i {position:absolute; top:-3px; bottom:-3px; width:1px; background:#fff; pointer-events:none}
+.branch-track>div:last-child,.branch-stats {display:flex; align-items:center; gap:8px}
+.branch-track input[type=range] {flex:1; min-width:0; accent-color:var(--ink); cursor:pointer}
+.branch-track output {min-width:36px; text-align:right; font-variant-numeric:tabular-nums}
+.branch-stats {margin-top:10px; font:600 13px system-ui; color:#86ecd2; flex-wrap:wrap}
+.branch-stats span {border-radius:6px; background:#49e8ca11; padding:5px 8px}
+.branch-replay .trial-actions {margin-top:10px}
+.branch-status {margin-right:auto; font:600 13px system-ui; color:#ffbf88}
+.branch-status[data-valid=true] {color:#9af6d8}
+@media(max-width:830px) {
+ .branch-desk {grid-template-columns:minmax(0,1fr); gap:4px}
+ .branch-settings {margin:0}
+}
+@media(max-width:540px) {
+ .branch-desk .replay-pair[data-side] {display:block}
+ .branch-desk .replay-pair[data-side=original] article:last-child,
+ .branch-desk .replay-pair[data-side=candidate] article:first-child {display:none}
+ .branch-desk .replay-pair article h3 {flex-direction:row}
+ .branch-desk .replay-pair article button {min-height:35px}
+ .branch-track {grid-template-columns:82px minmax(0,1fr) 96px; gap:8px}
+ .branch-status {width:100%}
+ .branch-desk .branch-timeline {padding:8px}
+}
