@@ -41,6 +41,16 @@ export function studyBranches({genre,config,recordings,customRule}) {
     options.push({...branch,observed:pattern.visits,count:pattern.count});
     if(options.length===3) break;
   }
+  // Prefer a shortcut only when the recorded route actually crosses it.
+  if(genre==='adventure' && !config.phaseRooms) {
+    for(const pattern of candidates) {
+      const rule={...design(pattern,0),gift:'passage'};
+      const branch=testBranch(genre,config,rounds,rule);
+      if(branch.valid && branch.trials.some(t=>t.crossings?.[0].length)) {
+        return [branch,...options.slice(0,2)];
+      }
+    }
+  }
   // Recommend a firing lane only if it prevents damage on a real recording.
   if(genre==='shooter' && rounds.some(r=>r.base.hits)) {
     for(const pattern of candidates) {

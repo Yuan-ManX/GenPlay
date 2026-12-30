@@ -1295,3 +1295,31 @@ test('the model can request a verified island but must wait for approval',async 
   assert.equal(result.creationPlan.landing.addFlag,false);
   assert.deepEqual(s.writes,[]);
 });
+
+test('a second-stage lift rehearsal survives restart and saves only its timing',async t=>{
+  const s=studio(t,true),game=s.games.get('one');
+  Object.assign(game,{genre:'platformer',config:structuredClone(getTemplate('platformer').config)});
+  const original=structuredClone(game);
+  const tape=Array.from({length:132},(_,i)=>i===53?6:2);
+  const result=await s.agent.runEditorTool('compare_feel',{
+    gameId:'one',seed:42,recording:{updatedAt:game.updatedAt,tape,practice:{stage:2}},
+  },'s');
+  assert.ok(result.ok,result.error);
+  const landing=result.landings.findIndex(o=>o.mechanic==='lift');
+  assert.ok(landing>=0);
+  s.agent.memory.save();
+  const {send,service}=s.restart();
+  const draft=await send('从实玩修复落点',{...target,planEdit:{replayId:result.replayId,landing}});
+  assert.ok(draft.creationPlan,draft.reply);
+  const planId=draft.creationPlan.revision;
+  const preview=await service.rehearse({sessionId:'s',planId});
+  assert.ok(preview.ok,preview.error);
+  assert.equal(preview.landingProof.stages.length,3);
+  const expected=structuredClone(original.config);
+  expected.platform.landings={'2.1':{extend:0,checkpoint:false,lift:-12}};
+  assert.deepEqual(preview.game.config,expected);
+  assert.deepEqual(s.writes,[]);
+  const saved=await send('执行计划',{planId});
+  assert.deepEqual(s.games.get(saved.currentGameId).config,expected);
+  assert.deepEqual(s.games.get('one'),original);
+});
