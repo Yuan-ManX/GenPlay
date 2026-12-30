@@ -158,3 +158,13 @@
   .branch-replay .trial-actions {gap:5px}
   .branch-replay .trial-actions button {padding:8px;font-size:12px}
 }
+
+.practice-start { margin:0 0 12px; padding:0; border:0; min-width:0; }
+.practice-start legend { font:600 12px/1.5 system-ui; color:var(--text-dim); margin:0 0 6px; }
+.practice-start>div,.practice-start label { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.practice-start button,.practice-start select { font:600 13px system-ui; background:var(--surface-2); border:1px solid var(--border-strong); border-radius:9px; padding:8px; color:var(--text); cursor:pointer; }
+.practice-start label { font-size:12px; margin-left:6px; color:var(--text-dim); }
+.practice-start button b { color:var(--text-faint); font:600 11px monospace; margin-right:4px; }
+.practice-start button[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent-light); opacity:1; }
+.practice-start button[aria-pressed=true] b { color:var(--accent-light); }
+@media(max-width:550px){.practice-start button {flex:1; padding:6px; font-size:12px}}

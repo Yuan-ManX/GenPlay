@@ -36,7 +36,6 @@ let mode = 'closed';
 
 const sprites = {
   cat: ['.w....w.','.wo..ow.','.wwwwww.','wwdwwdww','wwwppwww','.wwwwww.','oooroooo','.ww..ww.'],
-  coin: ['..yyyy..','.yooooy.','yoyyyroy','yoyyyroy','yoyyyroy','yoyyyroy','.yooooy.','..yyyy..'],
 };
 const colors = {w:'#fff9ef',o:'#ff881d',d:'#141224',p:'#fc9195',r:'#ff4a57',y:'#ffea64',b:'#5feaff'};
 function box(x,y,w,h,color) {
@@ -58,10 +57,7 @@ function label(value,x,y,size=20) {
   ctx.fillText(value,x,y);
 }
 function drawBoard(s) {
-  if (game==='snake') {
-    s.body.forEach(({x,y},i)=>box(x*s.cell,y*s.cell,s.cell-2,s.cell-2,i?'#44d9a0':'#fff2b6'));
-    sprite('coin',s.food.x*s.cell,s.food.y*s.cell,2.5);
-  } else if (game==='puzzle') {
+  if (game==='puzzle') {
     const pitch = s.cell+6;
     s.offX = (W-s.size*pitch)/2;
     s.grid.forEach((v,i)=>{
@@ -98,8 +94,7 @@ function draw() {
   if (engine.resolution) return engine.render(state,ctx,gameText);
   box(0,0,W,H,'#17152c');
   drawBoard(state);
-  const scoreX = game === 'snake' && (state.food.y < 3 && state.food.x < 7 ||
-    state.body.some(p=>p.y<3 && p.x<7)) ? W-73 : 73;
+  const scoreX=73;
   box(scoreX-65,8,130,34,'#080a15cf');
   label(t('score')+' '+state.score,scoreX,25,16);
 }
@@ -120,7 +115,6 @@ function show(status) {
     if (engine.audio) audio.unlock();
     canvas.focus({preventScroll:true});
     last = performance.now();
-    if (game==='snake') state.lastTime=last;
     accumulated = 0;
     frame = requestAnimationFrame(tick);
   } else {
@@ -156,6 +150,7 @@ function tick(time) {
 }
 function reset() {
   const config = {
+    snake:{grid:{cols:24,rows:16}},
     maze:{grid:{cols:11,rows:7,cellSize:42}},
     racing:{player:{lanes:race?.lanes ?? 3},obstacle:{speed:3.2*(race?.speed ?? 100)/100,spawnEvery:35}},
     rhythm:{track:{noteSpeed:2},song:{bpm:60}},
