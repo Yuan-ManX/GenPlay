@@ -33,7 +33,7 @@ function toChat(message) {
 // stage names and counters, never arbitrary partial tool payloads.
 function publishProgress(emit,tool,partial) {
   const data=partial?.details?.progress;
-  if (!data || !['variants','replays','validation','rooms','patrols'].includes(data.stage)) return;
+  if (!data || !['variants','replays','validation','rooms','patrols','courses'].includes(data.stage)) return;
   const {stage,completed,total}=data;
   if (Number.isSafeInteger(completed) && Number.isSafeInteger(total) && completed>=0 && completed<=total) {
     emit?.({type:'tool_progress',tool,stage,completed,total});
