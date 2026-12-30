@@ -45,7 +45,7 @@ function enterRoom(s) {
   if (s.phaseRooms) {
     s.guideKey=null; s.phase='A'; s.switches=[]; s.gates=[]; s.pad=null; s.wave=0;
   }
-  s.name=name; s.clock=0; s.coins=[]; s.enemies=[]; s.blocks=[]; s.fx=[]; s.rays=[];
+  s.passage=null; s.name=name; s.clock=0; s.coins=[]; s.enemies=[]; s.blocks=[]; s.fx=[]; s.rays=[];
   s.target=null; s.dash=0; s.cooldown=0; s.hurt=0;
   for(const [i,symbol] of [...map.join('')].entries()) {
     const {x,y}=at(i);
@@ -53,7 +53,7 @@ function enterRoom(s) {
     if(symbol==='A' || symbol==='B') s.gates.push({x:x-25,y:y-24,w:50,h:48,phase:symbol});
     if(symbol==='@') Object.assign(s.player,{x:x-12,y:y-12,dx:1,dy:0});
     if(symbol==='>') s.exit={x,y};
-    if(symbol==='#') s.blocks.push({x:x-25,y:y-24,w:50,h:48});
+    if(symbol==='#') s.blocks.push({cell:i,x:x-25,y:y-24,w:50,h:48});
     if(symbol==='*') s.coins.push({x,y,cx:x,cy:y,phase:i});
     if('-|!'.includes(symbol)) s.enemies.push({x,y,cx:x,cy:y,type:symbol,stun:0,age:0,dx:0,dy:0});
   }
@@ -114,7 +114,7 @@ function guards(s,hero) {
 export default withResonance('adventure',{
   resolution:2, drag:true, keys:{...DEFAULT_KEYS,h:'hint',H:'hint'}, actionLabel:'冲刺',
   hint:'方向键或拖动移动 · 空格冲刺穿过守卫 · 集齐水晶进入传送门',
-  init({width:W,height:H},config={}) {
+  init({width:W,height:H,practice},config={}) {
     const hp=clamp(Math.round(config.player?.hp||4),1,99);
     const s={W,H,level:1,theme:'temple',over:false,score:0,frame:0,maxHp:hp,
       player:{w:24,h:24,speed:clamp(config.player?.speed||4.6,1,10),hp},
@@ -128,6 +128,7 @@ export default withResonance('adventure',{
       if (view) s.diorama=view;
       s.flips=0;
     }
+    if(practice) s.level=practice.stage;
     enterRoom(s);
     return s;
   },
@@ -303,6 +304,18 @@ function temple(c,s,accent) {
     panel(c,x-31,y-30,62,60,tile,5);
     panel(c,x-29,y-28,58,54,accent+'08',5);
     if(i%4===0) poly(c,'#0f343a91',x-28,y-21,x-4,y-11,x-17,y-3,x-14,y+4,x-5,y-1,x-10,y-4,x+1,y-12);
+  }
+  if(s.passage) {
+    const {x,y}=s.passage;
+    glow(c,x+25,y+24,44,'#54fad05c');
+    for(const side of [x,x+44]) {
+      panel(c,side,y,6,48,'#102932',3);
+      panel(c,side+1,y+4,4,40,'#70ffcd',2);
+    }
+    for(let i=0;i<3;i++) {
+      const cy=y+12+i*12+(s.reducedMotion?0:Math.cos(s.clock*.07)*3);
+      poly(c,'#abffdf',x+15,cy+2,x+25,cy-4,x+35,cy+2,x+25,cy);
+    }
   }
   for(const b of s.blocks) {
     const {x,y}=b;

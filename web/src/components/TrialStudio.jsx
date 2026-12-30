@@ -5,6 +5,8 @@ import { getEngine } from '../gameplay/registry.js';
 import { api } from '../services/api.js';
 import { actionsFor, describeChange, maxRounds, replayTrial, tryMove } from '../gameplay/evolution.js';
 import PlayRecorder, { actionLabels } from './PlayRecorder.jsx';
+import { LandingComparison } from './LandingStudio.jsx';
+import { LayoutComparison } from './RouteStudio.jsx';
 import BranchReplay from './BranchReplay.jsx';
 import OpeningReplay from './OpeningReplay.jsx';
 import EchoVoyage from './EchoVoyage.jsx';
@@ -17,6 +19,7 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
   const [error, setError] = useState('');
   const [recording, setRecording] = useState(!!request.payload?.record);
   const [evolution, setEvolution] = useState(null);
+  const [layout,setLayout]=useState(false);
   const [branch,setBranch]=useState(false);
   const [opening,setOpening]=useState(null);
   const [echo, setEcho] = useState(request.payload?.echo);
@@ -32,6 +35,7 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
     setGame(null);
     setOpening(null);
     setBranch(false);
+    setLayout(false);
     setError('');
     setEvolution(null);
     setEcho(request.payload?.echo);
@@ -50,21 +54,28 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
     return () => { active = false; node.close(); };
   }, [request]);
 
+  const submit=(action,selection={})=>onStudy(game.id,action,tr(action),{replayId:evolution.replayId,...selection});
   return (
     <dialog className="trial" ref={dialog} aria-labelledby="trial-title" onCancel={onClose}
       onKeyDown={e => { if (!echo || e.ctrlKey || e.metaKey) e.stopPropagation(); }}
       onKeyUp={e => { if (!echo) e.stopPropagation(); }}>
       <header>
-        <div><small>GENPLAY　/　PLAY STUDIO</small><h2 id="trial-title">{branch ? tr("实玩分支") : opening ? tr("开局调优") : echo ? tr("回声航路") : recording ? tr("录一局") : evolution ? tr("三局定手感") : tr("一局三变")}</h2></div>
+        <div><small>GENPLAY　/　PLAY STUDIO</small><h2 id="trial-title">{layout ? tr(evolution.landings?.length?'落点工坊':evolution.boardStudy?'关卡工坊':'飞驰赛道') : branch ? tr("实玩分支") : opening ? tr("开局调优") : echo ? tr("回声航路") : recording ? tr("录一局") : evolution ? tr("三局定手感") : tr("一局三变")}</h2></div>
         <button className="btn-ghost" onClick={onClose}>{tr("返回工作室 ×")}</button>
       </header>
       {error ? <p role="alert">{error}</p> : game
-        ? branch
+        ? layout && evolution.landings?.length
+          ? <LandingComparison game={game} evolution={evolution} back={()=>setLayout(false)}
+              review={onStudy && (landing=>submit('从实玩修复落点',{landing}))}/>
+          : layout
+          ? <LayoutComparison game={game} evolution={evolution} back={()=>setLayout(false)}
+              review={onStudy && (pace=>submit(evolution.boardStudy?'从实玩生成关卡':'从实玩生成赛道',{pace}))}/>
+          : branch
           ? <BranchReplay game={game} evolution={evolution} back={()=>setBranch(false)}
-              review={onStudy && (option=>onStudy(game.id,tr('从实玩生成分支'),evolution.replayId,option))}/>
+              review={onStudy && (option=>submit('从实玩生成分支',{option}))}/>
           : opening
           ? <OpeningReplay game={game} study={opening} recordings={evolution.recordings}
-              back={()=>setOpening(null)} review={onStudy && (()=>onStudy(game.id,tr('按实玩优化开局'),evolution.replayId))}/>
+              back={()=>setOpening(null)} review={onStudy && (()=>submit('按实玩优化开局'))}/>
           : echo
           ? <EchoVoyage game={game} echo={echo} sessionId={sessionId} onOpen={onOpen}
               onBack={evolution ? () => setEcho(null) : null} onSaved={onSaved} />
@@ -72,14 +83,14 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
           ? <PlayRecorder game={game} seed={seed} sessionId={sessionId} onSession={onSession}
               previous={evolution?.recordings} onBack={() => setRecording(false)}
               onResult={result => { setEvolution(result); setRecording(false); }} />
-          : <Session game={game} onBranch={()=>setBranch(true)} sessionId={sessionId} onStudy={setOpening} initialSeed={seed} onSaved={onSaved} evolution={evolution}
+          : <Session game={game} onLayout={()=>setLayout(true)} onBranch={()=>setBranch(true)} sessionId={sessionId} onStudy={setOpening} initialSeed={seed} onSaved={onSaved} evolution={evolution}
               saved={saved} setSaved={setSaved} onRecord={startRecording} onEcho={setEcho} />
         : <p role="status">{tr("正在读取已保存的作品…")}</p>}
     </dialog>
   );
 }
 
-function Session({ game, sessionId, onStudy, onBranch, initialSeed, onSaved, evolution, onRecord, saved, setSaved, onEcho }) {
+function Session({ game, sessionId, onStudy, onLayout, onBranch, initialSeed, onSaved, evolution, onRecord, saved, setSaved, onEcho }) {
   const tr = useI18n();
   const [demoSeed, setDemoSeed] = useState(initialSeed);
   const [index, setIndex] = useState((evolution?.rounds.length || 1) - 1);
@@ -104,7 +115,7 @@ function Session({ game, sessionId, onStudy, onBranch, initialSeed, onSaved, evo
       if (evolution) {
         const { tape } = evolution.recordings[index];
         const inputs = move ? tryMove(game.genre, tape, move) : tape;
-        trial = replayTrial(game, seed, inputs, evolution.steps);
+        trial = replayTrial(game, seed, inputs, evolution.steps, evolution.recordings[index].practice);
       } else {
         trial = createTrial(game, seed);
       }
@@ -229,7 +240,8 @@ function Session({ game, sessionId, onStudy, onBranch, initialSeed, onSaved, evo
         </div>
         <b>{edited ? tr("已接管 · 当前操作已改变") : move ? tr("试演中 · 原录制已保留") : tr('你的操作 · {n} 帧',{n:round.frames})}</b>
         <span>{tr("每局试算")} {evolution.candidates} {tr("档，先减少退步，再争取更多改善。")}</span>
-        {!edited && !move && !round.better.length && <span>{tr("这局没有分支超过原版。")}</span>}
+        {evolution.landingIssue && <span>{tr(evolution.landingIssue)}</span>}
+        {!edited && !move && !round.better.length && !evolution.landings && <span>{tr("这局没有分支超过原版。")}</span>}
       </div>}
       {advice && <section className="play-coach" aria-label={tr("GenPlay 实玩建议")}>
         <div>
@@ -237,6 +249,12 @@ function Session({ game, sessionId, onStudy, onBranch, initialSeed, onSaved, evo
           <span>{advice.text}</span>
           <p>{advice.next}</p>
         </div>
+        {evolution.replayId && evolution.landings?.length>0 && <button className="btn-primary" disabled={!!busy} onClick={onLayout}>
+          {tr('从实玩修复落点')}
+        </button>}
+        {evolution.replayId && (evolution.sprint || evolution.boardStudy) && <button className="btn-primary" disabled={!!busy} onClick={onLayout}>
+          {tr(evolution.boardStudy?'从实玩生成关卡':'从实玩生成赛道')}
+        </button>}
         {evolution.replayId && evolution.branches?.length>0 && <button className="btn-primary" disabled={!!busy} onClick={onBranch}>
           {tr('从实玩生成分支')}
         </button>}

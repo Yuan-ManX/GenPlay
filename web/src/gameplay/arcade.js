@@ -159,6 +159,13 @@ export function highlands(c,cam,frame,index) {
     c.fill();
     c.fillRect(x-102,y+5,122,3);
   }
+  // A flock crosses the sun above the two ridges.
+  for(let i=0;i<5;i++) {
+    const x=710-(frame*.36+cam*.06+255)%860+i*13;
+    const y=95+Math.abs(2-i)*5+Math.sin(frame*.021+i)*3;
+    const up=3*Math.sin(frame*.14+i);
+    poly(c,near+'b3',x-6,y-up,x-2,y-1,x,y,x+3,y-2,x+6,y-up,x,y+2);
+  }
   for(let j=0;j<2;j++) {
     for(let i=-1;i<7;i++) {
       const x=i*155-cam*(.1+j*.13)%155, k=i+Math.floor(cam*(.1+j*.13)/155);
@@ -168,9 +175,39 @@ export function highlands(c,cam,frame,index) {
       poly(c,'#fffbe880',x,y,x+39,y+(400-y)*.23,x+4,y+24,x-5,y+39,x-14,y+26,x-44,y+(400-y)*.25);
     }
   }
-  const mist=c.createLinearGradient(0,235,0,395);
+  // A procession of lit mountain shrines marks the path to the final gate.
+  for(let i=0;i<3;i++) {
+    const x=154+i*430-(cam*.31)%430;
+    const y=238+24*Math.sin((i+Math.floor(cam*.31/430))*3.7);
+    c.save(); c.translate(x,y); c.globalAlpha=.74;
+    poly(c,near,-113,146,-65,23,-24,6,21,6,48,21,112,150);
+    for(let j=-4;j<=4;j++) {
+      const offset=j*12,base=7+j*j*1.3;
+      c.fillStyle=near; c.fillRect(offset-5,base,11,99);
+      c.fillStyle=bottom+'40'; c.fillRect(offset-5,base+5,3,35+Math.cos(j)*16);
+      if(Math.abs(j)>1) {
+        const tip=base-18-Math.sin(j*9)*8;
+        poly(c,near,offset-8,base+4,offset,tip,offset+8,base+4);
+      }
+    }
+    c.fillStyle=near; c.fillRect(-1,-64,2,68);
+    for(let j=0;j<3;j++) {
+      const w=21-j*4,b=9-j*16;
+      c.fillStyle=near; c.fillRect(-w*.55,b-14,w*1.1,14);
+      poly(c,near,-w,b-18,-w*.7,b-16,0,b-25,w*.7,b-16,w,b-18,w*.78,b-11,-w*.78,b-11);
+      c.fillStyle=index===2?'#fff6ba':'#ffca77';
+      for(let n=-1;n<=1;n++) c.fillRect(n*5-1,b-8,2,5);
+    }
+    c.restore();
+  }
+  const mist=c.createLinearGradient(0,215,0,395);
   mist.addColorStop(0,bottom+'00'); mist.addColorStop(1,bottom+'eb');
-  c.fillStyle=mist; c.fillRect(0,235,640,165);
+  c.fillStyle=mist; c.fillRect(0,215,640,185);
+  for(let i=0;i<36;i++) {
+    const x=i*20-cam*.36%20,k=i+Math.floor(cam*.36/20);
+    const y=365+Math.cos(k*.36)*24+Math.sin(k*7.42)*13;
+    disc(c,x,y,44,bottom+'55');
+  }
   for(let i=0;i<41;i++) {
     const x=i*18-cam*.42%18, k=i+Math.floor(cam*.42/18);
     const y=334+26*Math.sin(k*.3)+19*Math.cos(k*12);
