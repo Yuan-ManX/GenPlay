@@ -91,7 +91,7 @@ function newRelay(genre,config,id,previous) {
   const authored=config?.resonance;
   const fixed=validResonance(genre,authored);
   return {genre,id,memory,rule:fixed?authored:directResonance(memory)[0]?.rule,
-    fixed,level:1,chain:[],stats:{},clears:0,lit:[],last:-1000,fx:null,progress:0};
+    fixed,level:0,chain:[],stats:{},clears:0,lit:[],last:-1000,fx:null,progress:0};
 }
 
 function activeChain(rule,restored) {
@@ -109,7 +109,7 @@ function openPassage(s,restoring=false) {
     for(const guard of s.enemies) guard.stun=Math.max(guard.stun,120);
   } else if(!s.passage) {
     // A fixed wall per chamber makes the new route reproducible on return.
-    const cell=[29,22,11,20][s.level-1];
+    const cell=[29,19,13,29][s.level-1];
     const index=s.blocks.findIndex(b=>b.cell===cell);
     if(index<0) return;
     s.passage=s.blocks.splice(index,1)[0];

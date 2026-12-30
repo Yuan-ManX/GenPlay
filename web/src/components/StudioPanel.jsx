@@ -1077,6 +1077,12 @@ export default function StudioPanel({ library, trialOpen, gameId, onGamesChange,
             <div className="preview-col-head">
               <PlaybookMenu gameId={game.id} sessionId={sessionId} flash={flash} onFinished={()=>{loadGame(game.id);onGamesChange?.();}}/>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {['snake','breakout'].includes(game.genre) && <button className="btn-ghost btn-sm"
+                  onClick={()=>events.emit('chat:send',{message:'编排当前关卡 game#'+game.id,display:tr('关卡工坊')})}>
+                  <Icon name="compass" size={15}/>{tr('关卡工坊')}</button>}
+                {game.genre==='racing' && <button className="btn-ghost btn-sm"
+                  onClick={()=>events.emit('chat:send',{message:'设计当前赛道 game#'+game.id,display:tr('编排赛道')})}>
+                  <Icon name="compass" size={15}/>{tr('编排赛道')}</button>}
                 {game.genre==='adventure' &&
                   <button className="btn-ghost btn-sm" onClick={()=>{setTab('rooms');setSurface('edit');}}>
                     <Icon name="compass" size={15}/>{tr('双相遗迹')}</button>}

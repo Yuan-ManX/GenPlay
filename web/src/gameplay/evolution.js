@@ -48,9 +48,9 @@ export function describeChange(run, base) {
   return '终点结果相同';
 }
 
-export function replayTrial(game, seed, tape, steps) {
+export function replayTrial(game, seed, tape, steps, practice) {
   const actions = actionsFor(game.genre);
-  const trial = createTrial(game, seed, steps);
+  const trial = createTrial(game, seed, steps, practice);
   for (const mask of tape) trial.record(decodeInput(actions, mask));
   return trial;
 }
@@ -87,11 +87,11 @@ function chooseAdjustment(rounds, side) {
   return best;
 }
 
-function measure(game, { seed, tape }) {
+function measure(game, { seed, tape, practice }) {
   const actions = actionsFor(game.genre);
   const inputs = tape.map(mask => decodeInput(actions, mask));
   function run(option) {
-    const lane = createLane(game.genre, option, seed);
+    const lane = createLane(game.genre, {...option,practice}, seed);
     for (const input of inputs) lane.step(input);
     const report = lane.report();
     if (!Number.isFinite(report.score)) throw new Error('得分异常，请先检查游戏配置');
@@ -114,8 +114,8 @@ export function evolveRounds(game, recordings) {
   const low = chooseAdjustment(measurements, 'low');
   const high = chooseAdjustment(measurements, 'high');
   const steps = { low:low.amount, high:high.amount };
-  const rounds = recordings.map(({ seed, tape }) => {
-    const trial = replayTrial(game, seed, tape, steps);
+  const rounds = recordings.map(({ seed, tape, practice }) => {
+    const trial = replayTrial(game, seed, tape, steps, practice);
     const results = trial.results();
     const better = results.slice(1).filter(r => compareRuns(r, results[0]) > 0).map(r => r.key);
     return { seed, results, divergence:trial.divergence, better,
