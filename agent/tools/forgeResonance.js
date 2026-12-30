@@ -6,19 +6,19 @@ const events=Object.assign({},...Object.values(resonanceEvents));
 export function forgeResonanceTool({gameService}) {
   return {
     name:'forge_resonance',
-    description:'Create an independent draft from a campaign. Match 1–4 consecutive actions within span seconds. Shooter kill/graze/pulse/supply, platformer jump/gem/stomp/flag, adventure dash/crystal/stun. charge restores pulse, jump or dash. On revisiting a lit stage, returnChain replaces chain if specified and returnGift replaces gift.',
+    description:'Create an independent draft from a campaign. Match 1–4 consecutive actions within span seconds. Shooter kill/graze/pulse/supply, platformer jump/gem/stomp/flag, adventure dash/crystal/stun. charge restores pulse, jump or dash. passage creates a projectile corridor, extra air jump or remembered shortcut. fxDelay/cueDelay delay feedback in frames only. On revisiting a lit stage, returnChain replaces chain if specified and returnGift replaces gift.',
     parameters:{
       type:'object',additionalProperties:false,required:['gameId'],properties:{
         gameId:{type:'string'},sourceVersion:{type:'string'},brief:{type:'string',maxLength:500},
         ...resonanceSchema.properties,
       },
     },
-    async execute({gameId,sourceVersion,brief='',chain,returnChain,span,gift,returnGift,color,motion,cue}) {
+    async execute({gameId,sourceVersion,brief='',chain,returnChain,span,gift,returnGift,color,motion,cue,fxDelay,cueDelay}) {
       const source=await gameService.getById(gameId);
       if(!source || !Object.hasOwn(resonanceEvents,source.genre)) return {ok:false,error:'请选择射击、平台跳跃或收集探险作品。'};
       if(sourceVersion!==undefined && sourceVersion!==source.updatedAt) return {ok:false,error:'原作已更新，请刷新后再保存分支。'};
       const patch=rulePatch(brief);
-      for(const [key,value] of Object.entries({chain,returnChain,span,gift,returnGift,color,motion,cue})) if(value!==undefined) patch[key]=value;
+      for(const [key,value] of Object.entries({chain,returnChain,span,gift,returnGift,color,motion,cue,fxDelay,cueDelay})) if(value!==undefined) patch[key]=value;
       if(!Object.keys(patch).length) return {ok:false,error:'请说明要调整的动作、限时或奖励。'};
       const rule=branchRule(source,patch);
       const error=ruleProblem(source.genre,rule);

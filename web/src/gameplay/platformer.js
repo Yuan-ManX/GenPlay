@@ -57,7 +57,7 @@ function buildCourse(s) {
 }
 
 function respawn(s) {
-  s.trail=[];
+  s.trail=[]; s.airStep=false;
   const tile=s.platforms[s.checkpoint];
   Object.assign(s.player,{x:tile.x+(tile.extend||0)+(s.checkpoint?15:59),y:tile.y-32,vy:0,vx:0,
     ground:s.checkpoint,jumps:s.maxJumps,coyote:6,buffer:0});
@@ -125,6 +125,7 @@ export default withResonance('platformer',{
     } else if(p.coyote && --p.coyote===0) p.jumps=Math.min(p.jumps,s.maxJumps-1);
     if(p.buffer>0) {
       // Reserve buffered presses just before landing if the air jump was spent.
+      if(!p.jumps && s.airStep) { p.jumps=1; s.airStep=false; }
       if(p.jumps>0) { hop(s,s.jumpForce); relayEvent(s,'jump'); }
       else p.buffer--;
     }
@@ -207,6 +208,10 @@ export default withResonance('platformer',{
       panel(c,x-16,y-10,32,22,'#482743',10);
       panel(c,x-13,y-8,26,14,'#b9446b',7);
       for(const k of [-1,1]) disc(c,x+k*6,y-1,3,'#fff9a7');
+    }
+    if(s.airStep) {
+      const x=s.player.x+14,y=s.player.y+36;
+      poly(c,'#a3ffdf',x-17,y-4,x,y,x+17,y-4,x+9,y+3,x,y+4,x-9,y+3);
     }
     if(s.hurt%8<5) cloudCat(c,s.player,s.frame);
     drawFx(c,s);

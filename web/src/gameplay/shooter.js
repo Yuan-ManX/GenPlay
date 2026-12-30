@@ -16,7 +16,7 @@ function refit(s,choice) {
   p.hp=Math.min(s.maxHp,p.hp+1);
   s.level++;
   s.time=0; s.phase='wave'; s.energy=100;
-  s.shots=[]; s.bullets=[]; s.beams=[]; s.drops=[];
+  s.corridor=null; s.shots=[]; s.bullets=[]; s.beams=[]; s.drops=[];
   p.x=s.W/2-17; p.y=s.H-56;
   s.target=null; s.hurt=60; s.sound='onPickup';
 }
@@ -87,6 +87,7 @@ function fleet(s,random) {
 function damage(s) {
   if(s.hurt || s.player.invincible || s.over) return;
   const p=s.player;
+  s.hits=(s.hits || 0)+1;
   p.hp--; s.chain=0; s.hurt=96; s.flicker=6; s.sound='onHit';
   sparks(s,p.x+17,p.y+17,'#ff7445',17);
   if(p.hp<=0) s.over=true;
@@ -125,6 +126,11 @@ function combat(s,pulse) {
   if(s.over || s.phase==='refit') return;
   for(const b of s.shots) {
     b.x+=b.vx; b.y+=b.vy;
+    if(s.corridor && Math.abs(b.x-s.corridor.x)<42) {
+      b.dead=true; s.intercepted=(s.intercepted || 0)+1;
+      if(!s.reducedMotion) sparks(s,b.x,b.y,'#84ffe6',3);
+      continue;
+    }
     const d=Math.hypot(b.x-px,b.y-py);
     if(d<10) { b.dead=true; damage(s); }
     else if(d<26 && !b.grazed && !s.hurt) {
@@ -134,7 +140,9 @@ function combat(s,pulse) {
     }
   }
   s.shots=s.shots.filter(b=>!b.dead && b.x>-12 && b.x<s.W+12 && b.y>-12 && b.y<s.H+12);
-  for(const b of s.beams) if(--b.life<=26 && Math.abs(b.x-px)<21) damage(s);
+  for(const b of s.beams) {
+    if(--b.life<=26 && Math.abs(b.x-px)<21 && !(s.corridor && Math.abs(px-s.corridor.x)<42)) damage(s);
+  }
   s.beams=s.beams.filter(b=>b.life>0);
   for(const d of s.drops) {
     d.y+=1.5;
@@ -225,6 +233,7 @@ export default withResonance('shooter',{
       }
     }
     s.frame++; s.time++;
+    if(s.corridor && s.frame>=s.corridor.until) s.corridor=null;
     if(s.frame%5===0) s.energy=Math.min(100,s.energy+1);
     fleet(s,()=>this.random());
     combat(s,pulse);
@@ -316,6 +325,18 @@ function renderFleet(s,c,tr) {
     c.fillStyle=blast?'#ff395dc0':'#ff546842'; c.fillRect(b.x-18,0,36,400);
     c.fillStyle=blast?'#fff9da':'#ff6571'; c.fillRect(b.x-(blast?9:1),0,blast?18:2,400);
     if(!blast) label(c,'!',b.x,278,25);
+  }
+  if(s.corridor) {
+    const {x,until}=s.corridor;
+    c.fillStyle='#23fbd128'; c.fillRect(x-42,48,84,352);
+    for(const side of [-42,42]) {
+      c.fillStyle='#76ffde'; c.fillRect(x+side,48,2,352);
+      for(let i=0;i<8;i++) {
+        const y=48+i*48-(s.reducedMotion?0:s.frame%48);
+        poly(c,'#c7fff4',x+side-4,y+6,x+side,y-5,x+side+4,y+6,x+side,y+2);
+      }
+    }
+    panel(c,x-37,389,74*(until-s.frame)/120,5,'#93ffdb',2);
   }
   for(const b of s.bullets) {
     panel(c,b.x-3,b.y,6,19,'#15daff7d',3);

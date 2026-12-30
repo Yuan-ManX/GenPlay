@@ -52,7 +52,7 @@ export function createLane(genre, variant, seed) {
   };
   // A rehearsal starts from exactly the stages lit in its first pass.
   // Leave the id unset so playback never accesses the player's world.
-  const previous=variant.beacons?.length ? {relay:{genre,memory:{runs:1,beacons:variant.beacons,history:[]}}} : undefined;
+  const previous=variant.beacons?.length ? {relay:{genre,memory:{runs:1,beacons:variant.beacons,paths:variant.paths,history:[]}}} : undefined;
   const state = engine.init({ width: 640, height: 400, practice:variant.practice }, variant.config,undefined,previous);
   return {
     state,

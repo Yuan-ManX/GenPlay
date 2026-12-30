@@ -9,6 +9,7 @@ export const resonanceSchema = {
   description:'Consecutive actions. shooter: kill/graze/pulse/supply. platformer: jump/gem/stomp/flag. adventure: dash/crystal/stun. On revisiting a lit stage returnGift replaces gift.',
   properties:{
     chain:chainField,returnChain:{...chainField,description:'Optional alternate sequence on previously lit stages.'},
+    fxDelay:{type:'integer',minimum:0,maximum:30},cueDelay:{type:'integer',minimum:0,maximum:30},
     span:{type:'integer',minimum:1,maximum:8},
     ...Object.fromEntries(Object.entries(resonanceFields).map(([key,choices])=>[key,{type:'string',enum:Object.keys(choices)}])),
   },
@@ -20,7 +21,7 @@ const aliases = {
   冲刺:'dash',水晶:'crystal',击晕:'stun',
 };
 const names = {
-  gift:{guard:/护盾|保护|\b(?:guard|shield)\b/,repair:/修复|回血|恢复生命|\b(?:repair|heal)\b/,
+  gift:{passage:/开路|弹幕通道|捷径|\bpassage\b|\bshortcut\b/,guard:/护盾|保护|\b(?:guard|shield)\b/,repair:/修复|回血|恢复生命|\b(?:repair|heal)\b/,
     charge:/潜能|充能|\b(?:charge|recharge)\b/,bonus:/连锁得分|加分|额外得分|\bbonus\b/},
   color:{amber:/橙|琥珀|\bamber\b/,ice:/冰蓝|\bice\b/,rose:/玫红|\brose\b/,jade:/翡翠|翠绿|\bjade\b/},
   motion:{wave:/涟漪|\bwave\b/,star:/星芒|\bstar\b/,orbit:/环绕|\borbit\b/},

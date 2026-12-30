@@ -5,7 +5,7 @@ export const resonanceEvents = {
   platformer: {jump:'起跳', gem:'宝石', stomp:'踩怪', flag:'旗点'},
   adventure: {dash:'冲刺', crystal:'水晶', stun:'击晕'},
 };
-export const resonanceGifts = {guard:'护盾',repair:'修复',charge:'潜能',bonus:'连锁得分'};
+export const resonanceGifts = {guard:'护盾',repair:'修复',charge:'潜能',bonus:'连锁得分',passage:'开路'};
 export const resonanceMotions = {wave:'涟漪',star:'星芒',orbit:'环绕'};
 export const resonanceCues = {onPickup:'拾取',onJump:'跳跃',onButton:'按键',silent:'静音'};
 export const resonanceColors = {amber:'#ffad50',ice:'#63f5ff',rose:'#ff81ac',jade:'#98ffba'};
@@ -17,6 +17,7 @@ export function validResonance(genre,rule) {
   const validChain=chain=>Array.isArray(chain) && chain.length>=1 && chain.length<=4 &&
     chain.every(e=>typeof e==='string' && Object.hasOwn(events,e));
   return !!events && validChain(rule?.chain) && (rule.returnChain===undefined || validChain(rule.returnChain)) &&
+    ['fxDelay','cueDelay'].every(k=>rule[k]===undefined || (Number.isInteger(rule[k]) && rule[k]>=0 && rule[k]<=30)) &&
     Number.isInteger(rule.span) && rule.span>=1 && rule.span<=8 &&
     Object.entries(resonanceFields).every(([k,choices])=>typeof rule[k]==='string' && Object.hasOwn(choices,rule[k]));
 }
@@ -41,7 +42,8 @@ export function readResonance(id,genre) {
         Number.isInteger(c.count) && c.count>0 && c.count<=999 && Number.isInteger(c.frames) && c.frames>=0 && c.frames<=480)
         .map(({chain,count,frames})=>({chain,count,frames})),
     }));
-    return {runs:data.runs,history,beacons:[...new Set(data.beacons.filter(n=>Number.isInteger(n) && n>=1 && n<=4))]};
+    const paths=Array.isArray(data.paths) ? [...new Set(data.paths.filter(n=>[1,2,3,4].includes(n)))] : [];
+    return {runs:data.runs,history,...(paths.length && {paths}),beacons:[...new Set(data.beacons.filter(n=>Number.isInteger(n) && n>=1 && n<=4))]};
   } catch { return emptyEcho(); }
 }
 
@@ -96,9 +98,37 @@ function activeChain(rule,restored) {
   return restored && rule.returnChain ? rule.returnChain : rule.chain;
 }
 
+function openPassage(s,restoring=false) {
+  const r=s.relay;
+  if(r.genre==='shooter') {
+    s.corridor={x:s.player.x+17,until:s.frame+120};
+  } else if(r.genre==='platformer') {
+    s.airStep=true;
+  } else if(s.phaseRooms) {
+    // Never open a locked phase gate or alter a creator's room puzzle.
+    for(const guard of s.enemies) guard.stun=Math.max(guard.stun,120);
+  } else if(!s.passage) {
+    // A fixed wall per chamber makes the new route reproducible on return.
+    const cell=[29,22,11,20][s.level-1];
+    const index=s.blocks.findIndex(b=>b.cell===cell);
+    if(index<0) return;
+    s.passage=s.blocks.splice(index,1)[0];
+    if(restoring || r.assisted || s.player.invincible) return;
+    r.paths=[...new Set([...(r.paths || []),s.level])];
+    if(!r.id) return;
+    // Commit only the route here. A run is counted when it actually ends.
+    const world=readResonance(r.id,r.genre);
+    world.paths=[...new Set([...(world.paths || []),s.level])];
+    world.beacons=[...new Set([...world.beacons,s.level])];
+    try { localStorage.setItem(resonanceKey(r.id,r.genre),JSON.stringify(world)); }
+    catch { r.saveFailed=true; }
+  }
+}
+
 function applyGift(s,gift) {
   const r=s.relay;
-  if(gift==='repair') {
+  if(gift==='passage') openPassage(s);
+  else if(gift==='repair') {
     if(s.player.hp<s.maxHp) s.player.hp++;
     else s.score+=15;
   } else if(gift==='guard') s.hurt=Math.max(s.hurt,60);
@@ -146,7 +176,8 @@ export function relayEvent(s,event) {
   r.activeGift=r.restored?r.rule.returnGift:gift;
   applyGift(s,r.activeGift);
   r.fx={frame:s.frame,x:s.player.x+s.player.w/2,y:s.player.y+s.player.h/2};
-  r.sound=cue;
+  r.soundAt=s.frame+(r.rule.cueDelay || 0);
+  if(r.soundAt===s.frame) r.sound=cue;
 }
 
 function finishRelay(s) {
@@ -155,7 +186,8 @@ function finishRelay(s) {
   r.finished=true;
   const chains=Object.values(r.stats).sort((a,b)=>b.count-a.count).slice(0,12);
   const m=r.memory;
-  r.memory={runs:m.runs+1,beacons:[...new Set([...m.beacons,...r.lit])],
+  const paths=[...new Set([...(m.paths || []),...(r.paths || [])])];
+  r.memory={runs:m.runs+1,...(paths.length && {paths}),beacons:[...new Set([...m.beacons,...r.lit])],
     history:[...m.history,{won:!!s.solved,clears:r.clears,chains}].slice(-3)};
   if(r.id) {
     try { localStorage.setItem(resonanceKey(r.id,r.genre),JSON.stringify(r.memory)); }
@@ -167,7 +199,8 @@ function syncRelay(s) {
   const r=s.relay;
   if(!r) return;
   if(r.level!==s.level) {
-    r.level=s.level; r.chain=[]; r.progress=0; r.fx=null;
+    r.level=s.level; r.chain=[]; r.progress=0; r.fx=null; r.soundAt=null;
+    if(r.genre==='adventure' && !s.phaseRooms && r.memory.paths?.includes(s.level)) openPassage(s,true);
     r.restored=false;
   }
   if(!r.restored && r.memory.beacons.includes(s.level)) {
@@ -175,6 +208,7 @@ function syncRelay(s) {
     applyGift(s,'charge');
     s.hurt=Math.max(150,s.hurt);
   }
+  if(r.soundAt===s.frame) { r.sound=r.rule.cue; r.soundAt=null; }
   if(r.progress && s.frame-r.started>60*r.rule.span) r.progress=0;
   if(s.over) finishRelay(s);
 }
@@ -228,9 +262,10 @@ function drawRelay(s,c,tr,project) {
     c.fillStyle=color;
     c.fillText(age<65 ? '✦ '+tr(resonanceGifts[r.activeGift])+' ×'+r.clears : names+' → '+prize+' · '+r.rule.span+'s',320,64,257);
     if(r.progress) c.fillRect(185,74,270*r.progress/chain.length,2);
-    if(r.fx && age>=0 && age<36 && !s.reducedMotion) {
+    const fxAge=age-(r.rule.fxDelay || 0);
+    if(r.fx && fxAge>=0 && fxAge<36 && !s.reducedMotion) {
       c.translate(...(project?.(s,r.fx.x,r.fx.y,23) || [r.fx.x-(s.camX||0),r.fx.y]));
-      drawResonanceCue(c,motion,color,age);
+      drawResonanceCue(c,motion,color,fxAge);
     }
   }
   c.restore();
