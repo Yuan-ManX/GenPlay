@@ -1,3 +1,6 @@
+import { BoardEditor } from './BoardEditor.jsx';
+import { boardProblem } from '../gameplay/board.js';
+import { TrackMap } from './RouteStudio.jsx';
 import { CameraControls } from './RoomCinema.jsx';
 import { RoomEditor, RoomSummary } from './RoomEditor.jsx';
 import { roomSetProblem } from '../../../shared/phaseRooms.js';
@@ -93,8 +96,12 @@ export default function DesignFields({action,editing,save,cancel,canTry,gameId,s
     if (!editing) startEdit();
     setValues(fork ? updated : {...values,resonance:updated});
   }
-  const invalid=action.name==='design_rooms' && editing && !!roomSetProblem(values.rooms);
-  const fields=action.name==='design_rooms' ? (
+  const invalid=action.name==='design_board' ? !!boardProblem(values.board) : action.name==='design_rooms' && editing && !!roomSetProblem(values.rooms);
+  const fields=action.name==='design_board' ?
+    <BoardEditor board={values.board} change={editing ? board=>setValues({board}) : null}/>
+    : action.name==='design_sprint' ?
+    <TrackMap track={values.track} change={editing ? track=>setValues({track}) : null}/>
+    : action.name==='design_rooms' ? (
     editing ? <>
       <RoomEditor rooms={values.rooms} onChange={rooms=>setValues({...values,rooms})}/>
       <CameraControls view={values.view} onChange={view=>setValues({...values,view})}/>

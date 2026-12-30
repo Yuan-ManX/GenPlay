@@ -1,3 +1,5 @@
+import { LandingEvidence } from './LandingStudio.jsx';
+import { LayoutEvidence } from './RouteStudio.jsx';
 import { phaseTiles } from '../gameplay/phaseGrid.js';
 import { PatrolEvidence } from './RoomEditor.jsx';
 import { canRehearse } from '../../../shared/design.js';
@@ -34,6 +36,9 @@ export default function CreationPlan({ plan, sessionId, live=false, current=true
     {plan.tileFix && <p className="gp-plan-note">{tr('已修复第 {room} 间第 {row} 行第 {column} 列，改为{tile}。',
       {...plan.tileFix,tile:tr(phaseTiles[plan.tileFix.tile])})}</p>}
     {plan.patrol && <PatrolEvidence change={plan.patrol}/>}
+    {plan.landing && <LandingEvidence option={plan.landing}/>}
+    {plan.boardStudy && editing===null && <LayoutEvidence study={plan.boardStudy} board/>}
+    {plan.sprint && editing===null && <LayoutEvidence study={plan.sprint}/>}
     {plan.branch && <BranchEvidence branch={plan.branch}/>}
     {plan.opening && <OpeningStudy study={plan.opening}/>}
     <ol>
@@ -41,7 +46,7 @@ export default function CreationPlan({ plan, sessionId, live=false, current=true
         <span className="gp-plan-number">{step.status==='done' ? '✓' : i+1}</span>
         <div>
           <strong>{step.action ? tr(step.text) : step.text}</strong>
-          {step.action && <DesignFields key={plan.revision} action={step.action} startEdit={()=>setEditing(i)}
+          {step.action && step.action.name!=='design_landing' && <DesignFields key={plan.revision} action={step.action} startEdit={()=>setEditing(i)}
             gameId={plan.gameId} sourceVersion={step.sourceVersion} seed={plan.steps.find(s=>s.action?.name==='play_test')?.action.params.seed ?? 42}
             canTry={controls && (editing===null || editing===i) && !interrupted && step.status==='pending' && plan.status!=='stale'}
             editing={controls && editing===i} cancel={()=>setEditing(null)} save={params=>{
@@ -58,7 +63,7 @@ export default function CreationPlan({ plan, sessionId, live=false, current=true
             <button type="button" onClick={()=>setEditing(null)}>{tr("返回")}</button>
           </form>}
         </div>
-        {controls && !interrupted && step.status !== 'done' && editing!==i ?
+        {controls && !plan.landing && !interrupted && step.status !== 'done' && editing!==i ?
           <button onClick={()=>{setEditing(i);setText(step.text);}} aria-label={tr('修改第 {step} 步',{step:i+1})}>{tr("修改")}</button>
           : <small>{plan.status==='cancelled' && step.status==='pending' ? tr("已取消") : tr(marks[step.status])}</small>}
       </li>)}
@@ -67,6 +72,7 @@ export default function CreationPlan({ plan, sessionId, live=false, current=true
     {controls && editing===null && <div className="gp-plan-actions">
       {targetChanged ? <button onClick={()=>onSelectGame(plan.gameId)}>{tr("切回计划作品")}</button>
         : interrupted ? <button onClick={()=>command('查看计划')}>{tr("刷新进度")}</button>
+        : plan.status==='stale' && plan.landing ? <span>{tr('原作已更新，请取消计划并重新录制落点。')}</span>
         : plan.status==='stale' ? <button onClick={()=>command('更新计划版本')}>{tr("更新计划版本")}</button>
         : <>
           {sessionId && canRehearse(plan) && <button className="gp-try-plan" onClick={()=>setRehearsing(true)}>▷ {tr('试玩完整计划')}</button>}
