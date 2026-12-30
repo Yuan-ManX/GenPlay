@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { checkGameplay } from '../tools/playTest.js';
 
-const creations = new Set(['create_game','generate_game_template','remix_game','weave_world','forge_resonance','import_game']);
+const creations = new Set(['create_game','generate_game_template','remix_game','weave_world','forge_resonance','design_landing','design_board','design_sprint','import_game']);
 const edits = new Set(['edit_config_field','edit_game','tweak_params','rapid_iterate','balance_game',
   'design_rooms','animate_companion','configure_physics','save_game','update_basic_info']);
 

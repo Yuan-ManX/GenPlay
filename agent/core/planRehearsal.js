@@ -9,10 +9,13 @@ import { tweakParamsTool } from '../tools/tweakParams.js';
 import { forgeResonanceTool } from '../tools/forgeResonance.js';
 import { playTestTool } from '../tools/playTest.js';
 import { studyOpeningTool } from '../tools/studyOpening.js';
+import { designLandingTool } from '../tools/designLanding.js';
+import { designBoardTool } from '../tools/designBoard.js';
+import { designSprintTool } from '../tools/designSprint.js';
 import { designRoomsTool } from '../tools/designRooms.js';
 import { animateCompanionTool } from '../tools/animateCompanion.js';
 
-const factories=[designRoomsTool,animateCompanionTool,studyOpeningTool,createGameTool,weaveWorldTool,applyStyleThemeTool,tweakParamsTool,forgeResonanceTool,playTestTool];
+const factories=[designLandingTool,designBoardTool,designSprintTool,designRoomsTool,animateCompanionTool,studyOpeningTool,createGameTool,weaveWorldTool,applyStyleThemeTool,tweakParamsTool,forgeResonanceTool,playTestTool];
 
 // Never return a world id, saved history, scripts or editor actions. Both
 // sides of the comparison start with private game state.
@@ -56,15 +59,18 @@ export async function projectPlan(agent,sessionId,planId,signal) {
     }},signal);
     return result.details;
   }
-  let check,opening;
+  let check,opening,sprintProof,boardProof,landingProof;
   for (const {name,params,create} of actions) {
     if (signal?.aborted) return stale;
     const data=await perform(name,create ? params : {...params,gameId:'preview'});
     if (!data?.ok) return {ok:false,error:data?.error || '无法试演当前计划。'};
+    if (name==='design_landing') landingProof=data.proof;
+    if (name==='design_board') boardProof=data.proof;
+    if (name==='design_sprint') sprintProof=data.proof;
     if (name==='play_test') {
       const {frames,score,outcome,seed,duration,issues,resonance}=data;
       check={frames,score,outcome,seed,duration,issues,resonance,companion:data.companion,guide:data.guide};
-    } else if (create && actions.length>2) before=playable(draft);
+    } else if (create && name!=='design_board' && name!=='design_sprint' && actions.length>2) before=playable(draft);
   }
   // A reachable route may still fail under real guard movement. The same
   // review tool can search for a winning variant without writing to draft.
@@ -85,5 +91,5 @@ export async function projectPlan(agent,sessionId,planId,signal) {
     const latest=await agent.gameService.getById(plan.gameId);
     if (!latest || (latest.updatedAt ?? null)!==plan.version) return stale;
   }
-  return {ok:true,game:playable(draft),before:before || undefined,check,...(opening && {opening}),...(patrol && {patrol})};
+  return {ok:true,game:playable(draft),before:before || undefined,check,...(landingProof && {landingProof}),...(boardProof && {boardProof}),...(sprintProof && {sprintProof}),...(opening && {opening}),...(patrol && {patrol})};
 }

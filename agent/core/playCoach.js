@@ -50,7 +50,7 @@ function findMove(game, recordings, rounds) {
         const move = { index, action, frame, duration };
         const changed = tryMove(game.genre,tape,move);
         if (!changed.some((mask,i) => mask !== tape[i])) continue;
-        const lane = createLane(game.genre, original, seed);
+        const lane = createLane(game.genre, {...original,practice:recordings[index].practice}, seed);
         for (const mask of changed) lane.step(frames[mask]);
         const after = lane.report();
         if (!Number.isFinite(after.score) || compareRuns(after,best?.after || base) <= 0) continue;
