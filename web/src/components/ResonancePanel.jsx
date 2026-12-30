@@ -60,7 +60,7 @@ export default function ResonancePanel({game,relay,muted,onTry,onForget,sessionI
             </button>)}
         </> : <small>{tr('完成一局后，Agent 会根据实际动作组合设计下一局。')}</small>}
       </div>
-      <RuleControls genre={game.genre} rule={rule} change={change} muted={muted}
+      <RuleControls genre={game.genre} phaseRooms={game.config?.phaseRooms} rule={rule} change={change} muted={muted}
         reducedMotion={game.config?.presentation?.reducedMotion}/>
       <div className="weave-row">
         <button type="button" onClick={()=>setFeedback({rule,trial:probeResonance(game.genre,config,42)})}>{tr('独立试跑')}</button>

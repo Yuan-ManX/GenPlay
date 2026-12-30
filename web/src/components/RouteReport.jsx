@@ -16,7 +16,7 @@ function Replay({genre,config,seed,index,attempt,back}) {
   const [end,setEnd]=useState(back ? 900 : attempt.frames);
   useEffect(()=>{
     if(!pilot.current || frame<pilot.current.frame) {
-      pilot.current={run:createPilot(genre,config,seed,index,back ? attempt.lit : []),frame:0};
+      pilot.current={run:createPilot(genre,config,seed,index,back ? attempt.lit : [],back ? attempt.paths : undefined),frame:0};
     }
     const {run}=pilot.current;
     const {frames}=run.advance(frame);
