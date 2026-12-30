@@ -222,3 +222,37 @@ test('each campaign can produce a replayable progression with no world save',asy
   }
   assert.equal(saved.size,0);
 });
+
+test('a shortcut survives an early restart and a new session with the same slot, while practice stays private', t=>{
+  const entries=storage(t);
+  const engine=getEngine('adventure');
+  const config={...getTemplate('adventure').config,resonance:{...resonanceSeed('adventure'),
+    chain:['dash'],returnChain:['dash'],gift:'passage',fxDelay:9,cueDelay:14}};
+  for(const stage of [1,2,3,4]) {
+    const start={...field,practice:{stage}};
+    const privateRun=engine.init(start,config);
+    engine.update(privateRun,{right:true,shoot:true});
+    assert.ok(privateRun.passage);
+    assert.equal(entries.size,0);
+  }
+  const live=engine.init(field,config,'slot');
+  const count=live.blocks.length;
+  engine.update(live,{right:true,shoot:true});
+  assert.equal(live.blocks.length,count-1);
+  assert.equal(live.relay.restored,false);
+  assert.equal(live.relay.soundAt,15);
+  for(let i=0;i<13;i++) engine.update(live,{});
+  assert.equal(live.relay.sound,undefined);
+  engine.update(live,{});
+  assert.equal(live.relay.sound,config.resonance.cue);
+  assert.equal(readResonance('slot','adventure').runs,0);
+  for(const prior of [live,undefined]) {
+    const next=engine.init(field,config,'slot',prior);
+    assert.ok(next.relay.restored && next.passage);
+    assert.equal(next.blocks.length,count-1);
+    assert.equal(next.passage.cell,live.passage.cell);
+  }
+  assert.equal(engine.init(field,config,'other').blocks.length,count);
+  forgetResonance('slot','adventure');
+  assert.equal(engine.init(field,config,'slot').blocks.length,count);
+});
