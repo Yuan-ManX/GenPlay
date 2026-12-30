@@ -1,6 +1,6 @@
 import { islandCamera, islandView, drawIsland } from './diorama.js';
 import { isPhaseSet, phasePoint, solveRoom } from './phaseGrid.js';
-import { relayEvent, withResonance } from './resonance.js';
+import { relayEvent, withResonance, cueStrength, pushScene, scenePoint } from './resonance.js';
 import { DEFAULT_KEYS, clamp, hit } from './engine.js';
 import { disc, poly, glow, label, panel, jewel, sparks, tickFx, drawFx, meters, banner, arcadeAudio } from './arcade.js';
 
@@ -140,7 +140,9 @@ export default withResonance('adventure',{
     return s.diorama && islandCamera(s.shot || s.diorama).point(x,y,z);
   },
   onScreenPointer(s,x,y,right,dragging) {
-    if (!s.diorama || right || (!dragging && y<56 && x>=420)) return this.onPointer(s,x,y,right,dragging);
+    if (right || (!dragging && y<56 && x>=420)) return this.onPointer(s,x,y,right,dragging);
+    [x,y]=scenePoint(s,x,y);
+    if(!s.diorama) return this.onPointer(s,x,y,right,dragging);
     const camera=islandCamera(s.diorama);
     const [wx,wy]=camera.floor(x,y);
     // Taps can land on a raised gem or door as well as the tile below it.
@@ -207,6 +209,16 @@ export default withResonance('adventure',{
         if(!s.reducedMotion) sparks(s,pad.x,pad.y,phaseTint[s.phase],16);
       }
     }
+    // An optional detour. The arch stays open across visits, but its
+    // defensive burst can be earned only once per visit to this room.
+    const gate=s.passage;
+    if(gate && !gate.crossed && Math.hypot(hero.x-gate.x-25,hero.y-gate.y-24)<=19) {
+      gate.crossed=s.frame;
+      s.rays=[];
+      for(const guard of s.enemies) guard.stun=Math.max(guard.stun,121);
+      s.score+=25; s.sound='onPickup';
+      if(!s.reducedMotion) sparks(s,hero.x,hero.y,'#70ffcd',24);
+    }
     guards(s,hero);
     if(s.over) return;
     for(const coin of s.coins) {
@@ -227,6 +239,7 @@ export default withResonance('adventure',{
   render(s,c,tr=v=>v) {
     if(s.diorama) return drawIsland(s,c,tr);
     const color=s.phaseRooms ? phaseTint[s.phase] : colors[s.level-1];
+    c.save(); pushScene(s,c);
     temple(c,s,color);
     if(s.phaseRooms) {
       drawPhase(c,s,color);
@@ -272,23 +285,32 @@ export default withResonance('adventure',{
     const p=s.player;
     c.save(); c.translate(p.x+12,p.y+12);
     if(p.dx<0) c.scale(-1,1);
+    const pose=cueStrength(s,'actorDelay');
     if(s.hurt%8<5) {
       disc(c,0,6,15,'#000b1766');
+      c.translate(0,-6*pose); c.rotate(.16*pose);
       glow(c,0,0,35,s.dash?'#b4fff8':'#55ebff88');
       poly(c,'#0d2634',-16,-3,-12,-16,0,-22,12,-14,16,-4,11,4,15,16,0,12,-15,16,-10,4);
       poly(c,'#54f0d1',-14,-5,-10,-14,0,-19,10,-12,14,-4,9,2,12,13,-12,13,-8,2);
       panel(c,-10,-11,23,15,'#102238');
       disc(c,-2,-4,2,'#fdfab8'); disc(c,8,-4,2,'#fdfab8');
-      poly(c,'#ff8c2f',-10,2,11,3,8,7,-23,8);
+      poly(c,'#ff8c2f',-10,2,11,3,8,7,-23-7*pose,8-14*pose);
     }
     c.restore();
     drawFx(c,s);
+    c.restore();
     const heading=s.phaseRooms ? s.level+'/'+s.phaseRooms.length+'   '+(s.phase==='A'?'▲ ':'◆ ')+tr(s.phase==='A'?'琥珀':'潮汐') : '0'+s.level+'   /   '+tr(s.name);
     meters(c,s,heading+'     ◆ '+(s.total-s.coins.length)+' / '+s.total,
       tr('冲刺')+'   '+(s.cooldown?Math.ceil(s.cooldown/6)/10+' s':'✓'),1-s.cooldown/62,color);
     if(s.phaseRooms) {
       disc(c,447,27,13,s.showPath?color:'#274053');
       label(c,'?',447,27,16,s.showPath?'#101a26':'#e5f8ff');
+    }
+    if(s.passage && s.frame && !s.over) {
+      const {crossed}=s.passage;
+      if(!crossed || s.frame-crossed<105) {
+        label(c,tr(crossed?'守卫已停驻 · +25':'穿过绿门，暂停守卫'),320,389,13,'#acffda','center',400);
+      }
     }
     banner(c,s,tr,!s.frame?tr(s.phaseRooms?'踩换相台切换门 · 集齐水晶进入出口':'集齐水晶打开传送门 · 冲刺可击晕守卫'):null);
   },
@@ -312,7 +334,8 @@ function temple(c,s,accent) {
       panel(c,side,y,6,48,'#102932',3);
       panel(c,side+1,y+4,4,40,'#70ffcd',2);
     }
-    for(let i=0;i<3;i++) {
+    if(s.passage.crossed) label(c,'✓',x+25,y+24,21,'#9af6d8');
+    else for(let i=0;i<3;i++) {
       const cy=y+12+i*12+(s.reducedMotion?0:Math.cos(s.clock*.07)*3);
       poly(c,'#abffdf',x+15,cy+2,x+25,cy-4,x+35,cy+2,x+25,cy);
     }

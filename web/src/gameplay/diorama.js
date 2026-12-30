@@ -1,3 +1,4 @@
+import { cueStrength, pushScene } from './resonance.js';
 import { phasePoint } from './phaseGrid.js';
 import { disc, glow, panel, poly, label, banner } from './arcade.js';
 
@@ -82,6 +83,7 @@ function paintSky(c,p,t) {
 }
 
 export function drawIsland(s,c,tr) {
+  c.save(); pushScene(s,c);
   const cam=islandCamera(s.shot || s.diorama);
   const {point:P,scale:k,h}=cam;
   const t=s.reducedMotion?0:s.frame;
@@ -262,7 +264,7 @@ export function drawIsland(s,c,tr) {
   const hero=s.player,x=hero.x+12,y=hero.y+12;
   disk(x,y,0,18,'#08263b7d'); disk(x,y,1,19,s.dash?'#fff5be':'#cafff3',2);
   actor(x,y,()=>{
-    const z=(s.target || s.dash) ? Math.abs(Math.sin(t*.27))*4 : 0;
+    const z=(s.target || s.dash ? Math.abs(Math.sin(t*.27))*4 : 0)+8*cueStrength(s,'actorDelay');
     const suit=s.hurt%8>4 ? lava : jade;
     const dir=hero.dx<0?-1:1;
     glow(c,...P(x,y,18),34*k,'#55fff896');
@@ -290,6 +292,7 @@ export function drawIsland(s,c,tr) {
   }
   for(const f of s.fx) disc(c,...P(f.x,f.y,25-f.life),f.life*.14*k,f.life>14?'#ffffdc':f.color);
   if (s.flicker>0) { c.fillStyle='#ff43302b'; c.fillRect(0,0,640,400); }
+  c.restore();
   panel(c,13,12,178,31,'#0d172cdc',10);
   label(c,'0'+s.level+' / 0'+s.phaseRooms.length,28,28,13,'#fff6d5','left');
   label(c,'♥ '+hero.hp,100,28,14,'#ff8694');

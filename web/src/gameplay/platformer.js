@@ -1,4 +1,4 @@
-import { relayEvent, withResonance } from './resonance.js';
+import { relayEvent, withResonance, cueStrength, pushScene } from './resonance.js';
 import { clamp, hit } from './engine.js';
 import { disc, poly, panel, label, jewel, highlands, sparks, tickFx, drawFx, meters, banner, arcadeAudio } from './arcade.js';
 
@@ -189,8 +189,9 @@ export default withResonance('platformer',{
     }
   },
   render(s,c,tr=v=>v) {
+    c.save(); pushScene(s,c);
     highlands(c,s.camX,s.reducedMotion?0:s.frame,s.level-1);
-    c.save(); c.translate(-s.camX,0);
+    c.translate(-s.camX,0);
     for(const [i,t] of s.platforms.entries()) {
       if(t.x+t.w>=s.camX-12 && t.x<s.camX+652) drawIsland(c,t,s.checkpoint===i,s.frame,s.reducedMotion);
     }
@@ -213,7 +214,7 @@ export default withResonance('platformer',{
       const x=s.player.x+14,y=s.player.y+36;
       poly(c,'#a3ffdf',x-17,y-4,x,y,x+17,y-4,x+9,y+3,x,y+4,x-9,y+3);
     }
-    if(s.hurt%8<5) cloudCat(c,s.player,s.frame);
+    if(s.hurt%8<5) cloudCat(c,s.player,s.frame,cueStrength(s,'actorDelay'));
     drawFx(c,s);
     c.restore();
     meters(c,s,'0'+s.level+'   /   '+tr(s.name)+'     '+String(s.score).padStart(5,'0'),
@@ -299,11 +300,12 @@ function drawIsland(c,t,active,frame,reduced) {
   c.restore();
 }
 
-function cloudCat(c,p,frame) {
+function cloudCat(c,p,frame,pose) {
   c.save(); c.translate(Math.round(p.x+14),Math.round(p.y+16)); c.scale(p.face,1);
+  c.rotate(-.17*pose);
   const ink='#45273b', white='#fff6df', fur='#f89840';
   const stride=p.ground<0?3:p.vx?Math.sin(frame*.38)*3:0;
-  c.beginPath(); c.moveTo(-4,7); c.quadraticCurveTo(-19,14,-22,-3+stride);
+  c.beginPath(); c.moveTo(-4,7); c.quadraticCurveTo(-19,14,-22,-3+stride-pose*14);
   c.lineCap='round'; c.strokeStyle=ink; c.lineWidth=9; c.stroke();
   c.strokeStyle=fur; c.lineWidth=5; c.stroke();
   for(const d of [-1,1]) panel(c,d*(6+stride)-4,9,9,7,ink,3);
@@ -312,7 +314,7 @@ function cloudCat(c,p,frame) {
   poly(c,white,-12,-2,-12,-17,-5,-12,5,-12,11,-17,13,-3,8,2,-7,2);
   poly(c,fur,-12,-17,-4,-12,-8,-7,-12,-7, -12,-17);
   disc(c,-3,-5,2,ink); disc(c,9,-5,2,ink); disc(c,4,-2,1.5,'#c0525e');
-  poly(c,'#ec4026',-8,3,-29,0+stride,-24,4+stride,-27,7+stride,-9,7);
+  poly(c,'#ec4026',-8,3,-29-6*pose,stride-11*pose,-24,4+stride-10*pose,-27-6*pose,7+stride-11*pose,-9,7);
   panel(c,-11,2,22,5,'#fe6521',2);
   c.restore();
 }
