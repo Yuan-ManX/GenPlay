@@ -305,7 +305,7 @@ export class AgentOrchestrator {
       const turn = await runOnlineTurn(this, { message, sessionId, context, emit, history, focusGameId,
         focusVersion:game?.updatedAt,systemPrompt,signal });
       const study=turn.toolResults.find(t=>this.tools.get(t.tool)?.requiresReview && t.result.ok)?.result;
-      if ((study?.opening?.choice || study?.branch || study?.motion || study?.roomDraft) && study.gameId===turn.lastGameId && !signal?.aborted) {
+      if ((study?.opening?.choice || study?.branch || study?.motion || study?.roomDraft || study?.landing || study?.sprint || study?.boardDraft) && (study.boardDraft?.fresh || study.sprint?.fresh || study.gameId===turn.lastGameId) && !signal?.aborted) {
         const proposal=await proposeStudy(this,{sessionId,emit,signal},study);
         if (proposal.error) turn.reply+='\n'+proposal.error;
         else turn.creationPlan=proposal.creationPlan;
@@ -616,7 +616,8 @@ export class AgentOrchestrator {
         }
       }
       if (this.tools.get(toolName)?.reviewEdit) {
-        toolContext.reviewedDesign=!!planTarget && context.reviewedDesign===true;
+        const newDraft=this.tools.get(toolName).reviewCreate && args.fresh;
+        toolContext.reviewedDesign=!!(planTarget || newDraft) && context?.reviewedDesign===true;
         toolContext.expectedVersion=planTarget?.version;
       }
       const raw = await this.tools.invoke(toolName, args, { ...toolContext, sessionId });

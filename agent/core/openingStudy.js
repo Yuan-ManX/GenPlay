@@ -107,6 +107,8 @@ function settings(genre,config) {
 // Runs only inside the recording worker, after evolveRounds has validated
 // the tapes. Keep measurements for the exact candidates, never the inputs.
 export function measureRecordings({genre,config,recordings}) {
+  // A practice start gives no evidence about the original opening.
+  if(recordings.some(r=>r.practice)) return null;
   const setup=settings(genre,config);
   if (!setup) return null;
   const {p,original,values}=setup;
