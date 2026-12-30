@@ -28,7 +28,7 @@ export default {
   },
   onPointer(s,x) { s.tap=x<s.W/2 ? -1 : 1; },
   update(s,input) {
-    if (s.over) return;
+    if (s.over || (s.course && !s.frame && !s.tap && !input.left && !input.right && !input.shoot)) return;
     const left=input.left && !s._leftLock;
     const right=input.right && !s._rightLock;
     const last=s.lane;

@@ -13,7 +13,7 @@ function buildCourse(s) {
   const [name,rises,kinds]=routes[s.level-1];
   s.name=name;
   s.platforms=[]; s.coins=[]; s.enemies=[]; s.fx=[];
-  s.camX=0; s.checkpoint=0; s.clock=0;
+  s.camX=0; s.checkpoint=0; s.clock=0; s.trail=[];
   let x=0,y=312;
   const count=clamp(Math.round(cfg.count||5),3,12);
   for(let i=0;i<count+2;i++) {
@@ -33,6 +33,20 @@ function buildCourse(s) {
       s.enemies.push({x:x+w*.67,y:y-25,w:29,h:25,base:x+w*.67,
         range:Math.min(w*.23,enemy.patrolRange||80),speed:enemy.speed||1.4});
     }
+    // Apply a local ledge after rewards and patrols have been placed. Keep
+    // the original right edge, spring centre and all following gaps fixed.
+    const ledge=i>0 && i<=count && cfg.landings?.[s.level===1 ? i : s.level+'.'+i];
+    if(tile.kind==='lift') tile.phase=clamp(ledge?.lift || 0,-60,60);
+    if(tile.kind==='crumble') tile.hold=clamp(ledge?.crumble || 32,32,96);
+    if(tile.kind==='spring') tile.power=clamp(ledge?.spring || 118,90,150);
+    if(ledge && Number.isInteger(ledge.extend) && ledge.extend>0) {
+      const prev=s.platforms[i-1];
+      const limit=Math.min(96,Math.floor(x-prev.x-prev.w-40));
+      tile.extend=clamp(ledge.extend,0,limit);
+      tile.x-=tile.extend;
+      tile.w+=tile.extend;
+      if(ledge.checkpoint===true && tile.kind==='grass' && !s.enemies.some(e=>e.base>=x)) tile.checkpoint=true;
+    }
     const low=cfg.gapMin||80,high=cfg.gapMax||160;
     const gap=low+(high-low)*((i*3+s.level)%5)/5;
     x+=w+clamp(gap+(s.level-2)*10,48,165);
@@ -43,8 +57,9 @@ function buildCourse(s) {
 }
 
 function respawn(s) {
+  s.trail=[];
   const tile=s.platforms[s.checkpoint];
-  Object.assign(s.player,{x:tile.x+(s.checkpoint?15:59),y:tile.y-32,vy:0,vx:0,
+  Object.assign(s.player,{x:tile.x+(tile.extend||0)+(s.checkpoint?15:59),y:tile.y-32,vy:0,vx:0,
     ground:s.checkpoint,jumps:s.maxJumps,coyote:6,buffer:0});
   s.camX=clamp(s.player.x-190,0,s.finish-532);
   for(const t of s.platforms) t.crack=0;
@@ -52,6 +67,7 @@ function respawn(s) {
 
 function fall(s) {
   const p=s.player;
+  s.falls=(s.falls||0)+1;
   if(!p.invincible) p.hp--;
   if(p.hp<=0) { s.over=true; return; }
   respawn(s);
@@ -70,10 +86,10 @@ export default withResonance('platformer',{
   random:()=>Math.random(), resolution:2,
   keys:{a:'left',d:'right',ArrowLeft:'left',ArrowRight:'right',w:'jump',ArrowUp:'jump',' ':'jump',Enter:'jump'},
   hint:'左右移动 · 空格二段跳 · 踩怪、过旗存档，抵达鸟居',
-  init({width:W,height:H},config={}) {
+  init({width:W,height:H,practice},config={}) {
     const cfg=config.player||{}, hp=clamp(Math.round(cfg.hp||4),1,99);
     const s={
-      W,H,config,level:1,theme:'cloud',frame:0,score:0,over:false,hurt:0,maxHp:hp,
+      W,H,config,level:practice?.stage ?? 1,theme:'cloud',frame:0,score:0,over:false,hurt:0,maxHp:hp,
       player:{w:28,h:32,hp,face:1,speed:clamp(cfg.speed||3.2,1,12)},
       maxJumps:clamp(Math.round(cfg.maxJumps||2),1,6),jumpForce:clamp(cfg.jumpForce||11,2,24),
       gravity:clamp(cfg.gravity||.5,.1,2),coinScore:config.scoring?.coin??5,stompScore:config.scoring?.stomp??15,
@@ -96,14 +112,14 @@ export default withResonance('platformer',{
     p.vx=dx*p.speed;
     p.x=clamp(p.x+p.vx,0,s.finish+45);
     for(const tile of s.platforms) {
-      if(tile.kind==='lift') tile.y=tile.base+Math.sin(s.clock*.035)*27;
+      if(tile.kind==='lift') tile.y=tile.base+Math.sin((s.clock+(tile.phase||0))*.035)*27;
       if(tile.crack>0 && ++tile.crack>=160) tile.crack=0;
     }
     if(input.jump && !s.held) p.buffer=7;
     s.held=!!input.jump;
     if(p.ground>=0) {
       const t=s.platforms[p.ground];
-      if(p.x+p.w>t.x && p.x<t.x+t.w && t.crack<32) {
+      if(p.x+p.w>t.x && p.x<t.x+t.w && t.crack<(t.hold || 32)) {
         p.y=t.y-p.h; p.jumps=s.maxJumps; p.coyote=6;
       } else p.ground=-1;
     } else if(p.coyote && --p.coyote===0) p.jumps=Math.min(p.jumps,s.maxJumps-1);
@@ -112,19 +128,33 @@ export default withResonance('platformer',{
       if(p.jumps>0) { hop(s,s.jumpForce); relayEvent(s,'jump'); }
       else p.buffer--;
     }
+    if(!s.reducedMotion) {
+      s.trail ??= [];
+      if(p.ground<0) s.trail.push({x:p.x+14,y:p.y+16});
+      if(s.trail.length>12 || p.ground>=0) s.trail.shift();
+    }
     const oldFeet=p.y+p.h;
     p.vy=Math.min(15,p.vy+s.gravity);
     p.y+=p.vy;
     // Keep the character below the HUD without stealing airtime on high jumps.
     if(p.y<46) p.y=46;
     if(p.vy>=0) for(const [i,t] of s.platforms.entries()) {
-      if(t.crack>=32 || p.x+p.w<=t.x || p.x>=t.x+t.w || oldFeet>t.y+1 || p.y+p.h<t.y) continue;
+      if(t.crack>=(t.hold || 32) || p.x+p.w<=t.x || p.x>=t.x+t.w || oldFeet>t.y+1 || p.y+p.h<t.y) continue;
+      if(!s.reducedMotion && p.ground<0 && p.vy>3) {
+        const x=clamp(p.x+14,t.x+2,t.x+t.w-2);
+        for(let n=0;n<8;n++) s.fx.push({x,y:t.y-2,dx:(n%2?1:-1)*(1+n*.27),
+          dy:-.3-(n%3)*.56,color:t.extend && x<t.x+t.extend?'#ffcb60':'#f5ffcf',life:10+n});
+      }
       p.y=t.y-p.h; p.vy=0; p.ground=i; p.jumps=s.maxJumps;
       if(t.kind==='crumble' && !t.crack) t.crack=1;
-      if(t.kind==='spring' && Math.abs(p.x+14-t.x-t.w/2)<25) hop(s,s.jumpForce*1.18);
+      if(t.kind==='spring' && Math.abs(p.x+14-t.x-(t.w+(t.extend||0))/2)<25) {
+        s.bounce={level:s.level,platform:i,frame:s.frame};
+        t.pressed=s.frame;
+        hop(s,s.jumpForce*((t.power||118)/100));
+      }
       if(t.checkpoint && s.checkpoint<i) {
         s.checkpoint=i; relayEvent(s,'flag'); s.sound='onPickup';
-        sparks(s,t.x+19,t.y-55,'#72ffba');
+        sparks(s,t.x+(t.extend||0)+19,t.y-55,'#72ffba');
       }
       break;
     }
@@ -158,9 +188,18 @@ export default withResonance('platformer',{
     }
   },
   render(s,c,tr=v=>v) {
-    highlands(c,s.camX,s.frame,s.level-1);
+    highlands(c,s.camX,s.reducedMotion?0:s.frame,s.level-1);
     c.save(); c.translate(-s.camX,0);
-    for(const [i,t] of s.platforms.entries()) drawIsland(c,t,s.checkpoint===i,s.frame);
+    for(const [i,t] of s.platforms.entries()) {
+      if(t.x+t.w>=s.camX-12 && t.x<s.camX+652) drawIsland(c,t,s.checkpoint===i,s.frame,s.reducedMotion);
+    }
+    if(!s.reducedMotion && s.trail) {
+      for(let i=0;i<s.trail.length;i+=2) {
+        const dot=s.trail[i];
+        disc(c,dot.x,dot.y,1+i*.28,'#fff3bead');
+        disc(c,dot.x,dot.y,.6+i*.15,'#ff813a');
+      }
+    }
     for(const item of s.coins) jewel(c,item.x,item.y+Math.sin(s.frame*.075+item.x)*4,item.r,item.bonus?'#ff6591':'#ffba2b');
     for(const e of s.enemies) {
       const x=e.x+14,y=e.y+13;
@@ -178,9 +217,13 @@ export default withResonance('platformer',{
   },
 });
 
-function drawIsland(c,t,active,frame) {
-  if(t.crack>=32) return;
-  c.save(); c.translate(Math.round(t.x)+(t.crack?Math.sin(frame)*2:0),Math.round(t.y));
+function drawIsland(c,t,active,frame,reduced) {
+  if(t.crack>=(t.hold || 32)) {
+    c.save(); c.setLineDash([5,6]); c.strokeStyle='#ffe4a2a8'; c.lineWidth=2;
+    c.strokeRect(t.x,t.y,t.w,8); c.restore();
+    return;
+  }
+  c.save(); c.translate(Math.round(t.x)+(t.crack && !reduced?Math.sin(frame)*2:0),Math.round(t.y));
   const w=t.w;
   const special=t.kind==='lift'||t.kind==='spring';
   const top=special?'#76f5ff':t.crack?'#ff6840':t.kind==='crumble'?'#ffc147':'#b7ed79';
@@ -201,13 +244,43 @@ function drawIsland(c,t,active,frame) {
     poly(c,top,x,-2,x+3,-10,x+5,-3,x+10,-6,x+8,0);
     if(x%5===0) disc(c,x+6,-8,3,'#fff4ac');
   }
-  if(t.kind==='lift') label(c,'▲   ▼',w/2,19,11,'#84ffff');
-  if(t.kind==='spring') panel(c,w/2-21,-9,42,10,'#ff7a32');
+  if(t.kind==='lift') {
+    const y=t.base-t.y;
+    for(const x of [8,w-8]) {
+      panel(c,x-2,y-27,4,54,'#114761',2);
+      for(const end of [-27,27]) disc(c,x,y+end,3,'#9effff');
+      disc(c,x,2,5,'#f7fffb');
+    }
+    label(c,'▲   ▼',w/2,19,11,'#84ffff');
+  }
+  if(t.extend) {
+    const span=t.extend;
+    panel(c,-2,-4,span+2,11,'#ffa14d',4);
+    for(let x=5;x<span-3;x+=9) {
+      poly(c,'#ffdd88',x,4,x+3,-2,x+6,-2,x+3,4);
+    }
+    poly(c,'#86502e',1,10,span,10,span,14,6,14);
+    for(const x of [2,span-5]) panel(c,x,6,4,12,'#ffad55',1);
+  }
+  if(t.kind==='spring') {
+    const x=(w+(t.extend||0))/2, age=frame-t.pressed;
+    const h=!reduced && age<14 ? 11+Math.sin(age*.46)*6 : 11;
+    panel(c,x-24,0,48,6,'#79372e',3);
+    for(let i=-1;i<=1;i++) panel(c,x+i*14-3,-h,6,h,'#fff9aa',2);
+    panel(c,x-24,-h-2,48,6,'#ff7324',3);
+    poly(c,'#fff5ae',x-8,-21,x,-28,x+8,-21,x+8,-17,x,-23,x-8,-17);
+  }
+  if(t.kind==='crumble') {
+    panel(c,8,17,w-16,5,'#412a3b',2);
+    panel(c,8,17,(w-16)*(1-t.crack/(t.hold || 32)),5,'#ffcb5c',2);
+  }
   if(t.kind==='crumble') for(let x=10;x<w;x+=24) poly(c,'#8f4031',x,0,x+6,6,x+3,9,x+12,17,x+7,8,x+9,5);
   if(t.checkpoint) {
+    c.save(); c.translate(t.extend||0,0);
     panel(c,15,-68,4,68,'#382947');
     poly(c,active?'#0bd6aa':'#f96242',18,-68,55,-56,18,-45);
     disc(c,17,-70,4,'#ffea81');
+    c.restore();
   }
   if(t.kind==='flag') {
     for(const x of [116,176]) {

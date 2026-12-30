@@ -256,7 +256,7 @@ export function drawHighway(s,c,tr=v=>v) {
     if (s.pulse) label(c,'+'+Math.min(5,s.combo)*10,320,233+s.pulse,20,aqua);
     if (s.frame<92) {
       panel(c,147,358,346,28,dark,8);
-      label(c,tr('左右换道 · 收集三枚能量晶体抵挡一次碰撞'),320,372,12,aqua,'center',324);
+      label(c,tr(s.frame?'左右换道 · 收集三枚能量晶体抵挡一次碰撞':'点按两侧或按方向键发车'),320,372,12,aqua,'center',324);
     }
   } else {
     label(c,(s.frame/60).toFixed(1)+' s',565,32,17,aqua);
