@@ -256,3 +256,38 @@ test('a shortcut survives an early restart and a new session with the same slot,
   forgetResonance('slot','adventure');
   assert.equal(engine.init(field,config,'slot').blocks.length,count);
 });
+
+test('a scoped boss begins with its own action history and restores its beacon only during that fight',t=>{
+  storage(t);
+  const engine=getEngine('shooter');
+  const wave={...resonanceSeed('shooter'),scope:'2.wave',chain:['pulse'],gift:'passage'};
+  const boss={...wave,scope:'2.boss',chain:['pulse','graze'],gift:'repair',returnGift:'bonus'};
+  const config={...getTemplate('shooter').config,stageRules:{'2.wave':wave,'2.boss':boss}};
+  const start={...field,practice:{stage:2,kit:[1]}};
+  const s=engine.init(start,config,'slot');
+  engine.update(s,{shoot:true});
+  assert.equal(s.relay.activeGift,'passage');
+  assert.ok(s.corridor);
+  s.phase='boss';
+  relayEvent(s,'graze');
+  assert.equal(s.corridor,null);
+  assert.equal(s.relay.clears,1);
+  assert.equal(s.relay.progress,0);
+  relayEvent(s,'pulse');
+  relayEvent(s,'graze');
+  assert.equal(s.relay.activeGift,'repair');
+  assert.deepEqual(s.relay.lit,['2.wave','2.boss']);
+
+  const fight={...field,practice:{...start.practice,boss:true}};
+  const fresh=engine.init(fight,config,'separate');
+  engine.update(fresh,{shoot:true});
+  relayEvent(fresh,'graze');
+  fresh.player.hp=1;
+  fresh.hurt=0;
+  fresh.shots.push({x:fresh.player.x+17,y:fresh.player.y+17,vx:0,vy:0});
+  engine.update(fresh,{});
+  assert.ok(fresh.over);
+  assert.deepEqual(readResonance('separate','shooter').beacons,['2.boss']);
+  assert.equal(engine.init(start,config,'separate').relay.restored,false);
+  assert.equal(engine.init(fight,config,'separate').relay.restored,true);
+});

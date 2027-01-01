@@ -9,13 +9,14 @@ import { tweakParamsTool } from '../tools/tweakParams.js';
 import { forgeResonanceTool } from '../tools/forgeResonance.js';
 import { playTestTool } from '../tools/playTest.js';
 import { studyOpeningTool } from '../tools/studyOpening.js';
+import { directCampaignTool } from '../tools/directCampaign.js';
 import { designLandingTool } from '../tools/designLanding.js';
 import { designBoardTool } from '../tools/designBoard.js';
 import { designSprintTool } from '../tools/designSprint.js';
 import { designRoomsTool } from '../tools/designRooms.js';
 import { animateCompanionTool } from '../tools/animateCompanion.js';
 
-const factories=[designLandingTool,designBoardTool,designSprintTool,designRoomsTool,animateCompanionTool,studyOpeningTool,createGameTool,weaveWorldTool,applyStyleThemeTool,tweakParamsTool,forgeResonanceTool,playTestTool];
+const factories=[directCampaignTool,designLandingTool,designBoardTool,designSprintTool,designRoomsTool,animateCompanionTool,studyOpeningTool,createGameTool,weaveWorldTool,applyStyleThemeTool,tweakParamsTool,forgeResonanceTool,playTestTool];
 
 // Never return a world id, saved history, scripts or editor actions. Both
 // sides of the comparison start with private game state.
@@ -91,5 +92,6 @@ export async function projectPlan(agent,sessionId,planId,signal) {
     const latest=await agent.gameService.getById(plan.gameId);
     if (!latest || (latest.updatedAt ?? null)!==plan.version) return stale;
   }
-  return {ok:true,game:playable(draft),before:before || undefined,check,...(landingProof && {landingProof}),...(boardProof && {boardProof}),...(sprintProof && {sprintProof}),...(opening && {opening}),...(patrol && {patrol})};
+  const scope=actions[0].name==='forge_resonance' && actions[0].params.scope;
+  return {ok:true,game:playable(draft),...(scope && {scope}),before:before || undefined,check,...(landingProof && {landingProof}),...(boardProof && {boardProof}),...(sprintProof && {sprintProof}),...(opening && {opening}),...(patrol && {patrol})};
 }

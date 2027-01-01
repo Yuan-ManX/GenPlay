@@ -305,7 +305,7 @@ export class AgentOrchestrator {
       const turn = await runOnlineTurn(this, { message, sessionId, context, emit, history, focusGameId,
         focusVersion:game?.updatedAt,systemPrompt,signal });
       const study=turn.toolResults.find(t=>this.tools.get(t.tool)?.requiresReview && t.result.ok)?.result;
-      if ((study?.opening?.choice || study?.branch || study?.motion || study?.roomDraft || study?.landing || study?.sprint || study?.boardDraft) && (study.boardDraft?.fresh || study.sprint?.fresh || study.gameId===turn.lastGameId) && !signal?.aborted) {
+      if ((study?.opening?.choice || study?.campaign || study?.branch || study?.motion || study?.roomDraft || study?.landing || study?.sprint || study?.boardDraft) && (study.boardDraft?.fresh || study.sprint?.fresh || study.gameId===turn.lastGameId) && !signal?.aborted) {
         const proposal=await proposeStudy(this,{sessionId,emit,signal},study);
         if (proposal.error) turn.reply+='\n'+proposal.error;
         else turn.creationPlan=proposal.creationPlan;
