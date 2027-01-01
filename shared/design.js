@@ -3,7 +3,7 @@ import { trackSchema } from './sprintDesign.js';
 import { roomsSchema, roomRequest, viewSchema } from './phaseRooms.js';
 import { companionSchema, motionRequest } from './companion.js';
 import { extraTuning } from './opening.js';
-import { resonanceSchema } from './campaignDesign.js';
+import { resonanceSchema, branchSchema } from './campaignDesign.js';
 // The workbench and the planner use the same editable subset of the studio tools.
 import { melodyField } from './weaveScore.js';
 import { listGenres } from '../agent/templates/gameTemplates.js';
@@ -37,7 +37,7 @@ export const designActions = {
   design_sprint:record({track:trackSchema},['track']),
   create_game:record({name, genre:choice(listGenres().map(g=>g.key)),
     description:{type:'string',maxLength:500},resonance:resonanceSchema},['genre','description']),
-  forge_resonance:record(resonanceSchema.properties),
+  forge_resonance:record(branchSchema.properties),
   weave_world:record({name, melody:melodyField, brief:{type:'string',maxLength:500}, goal:choice(Object.keys(weaveGoals)), tempo:integer(60,160),
     sky:choice(Object.keys(weaveSkies)), voice:choice(Object.keys(weaveVoices)),
     motion:choice(Object.keys(weaveMotion)), branching:{type:'boolean'},
@@ -51,13 +51,22 @@ export const designActions = {
   play_test:record({duration:integer(1,30),seed}),
 };
 
+const landingRequired=['platform','extend','checkpoint'];
+export const campaignAction=record({
+  repairs:{type:'array',minItems:1,maxItems:3,items:record(landingFields,landingRequired)},
+  rules:{type:'array',minItems:1,maxItems:6,items:{...branchSchema,required:['scope','chain','returnChain']}},
+},['rules']);
+
 // Landing edits can only come from a replay study, never a freeform brief.
-export const landingAction=record(landingFields,['platform','extend','checkpoint']);
+export const landingAction=record({...landingFields,
+  more:{type:'array',minItems:1,maxItems:2,items:record(landingFields,landingRequired)},
+  rule:branchSchema,
+},landingRequired);
 export const designSchema = record(designActions);
 export const briefSchema = record({...designActions,animate_companion:motionRequest,design_rooms:roomRequest});
 
 // Only a complete, unstarted design can be reproduced in a private playfield.
-const previewActions=new Set(['design_landing','design_board','design_sprint','create_game','weave_world','forge_resonance','apply_style_theme','tweak_params','design_rooms','animate_companion','play_test']);
+const previewActions=new Set(['direct_campaign','design_landing','design_board','design_sprint','create_game','weave_world','forge_resonance','apply_style_theme','tweak_params','design_rooms','animate_companion','play_test']);
 export function canRehearse(plan) {
   return plan?.status==='ready' && plan.steps.length>1 &&
     plan.steps.at(-1).action?.name==='play_test' &&
