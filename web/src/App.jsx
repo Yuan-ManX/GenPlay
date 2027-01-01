@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { api } from './services/api.js';
 import events from './services/events.js';
 import CreatorHome from './components/CreatorHome.jsx';
@@ -6,10 +6,11 @@ import Topbar from './components/Topbar.jsx';
 import ChatPanel from './components/ChatPanel.jsx';
 import StudioPanel from './components/StudioPanel.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
-import TrialStudio from './components/TrialStudio.jsx';
 import PlayShare from './components/PlayShare.jsx';
 import './styles/global.css';
 import './styles/studio.css';
+
+const TrialStudio=lazy(()=>import('./components/TrialStudio.jsx'));
 
 // Parse "#/play/gp_xxx" share links into a share code.
 function readShareRoute() {
@@ -97,6 +98,7 @@ export default function App() {
   // Cross-component side-effects: Agent -> library and studio live sync
   useEffect(() => {
     const offs = [];
+    offs.push(events.on('chat:send',({showPlan})=>{if(showPlan) setLayout(narrow ? 'chat' : 'split');}));
     offs.push(events.on('studio:trial', setTrial));
     offs.push(events.on('studio:rehearsing',setRehearsing));
     offs.push(events.on('sidebar:refresh-list', () => refreshGames()));
@@ -111,7 +113,7 @@ export default function App() {
       refreshGames();
     }));
     return () => offs.forEach((f) => f && f());
-  }, []);
+  }, [narrow]);
 
   // Global command palette: Cmd+K (macOS) / Ctrl+K (others).
   // Keyboard shortcuts: Ctrl+Enter to run game, Ctrl+S to save,
@@ -182,7 +184,7 @@ export default function App() {
               </section>
             </main>
           )}
-          {trial && <TrialStudio request={trial} sessionId={sessionId} onSession={setSessionId}
+          {trial && <Suspense fallback={null}><TrialStudio request={trial} sessionId={sessionId} onSession={setSessionId}
             onStudy={busy ? null : (gameId,action,display,planEdit)=>{
               setTrial(null);
               setSelectedGameId(gameId);
@@ -190,7 +192,7 @@ export default function App() {
               events.emit('chat:send',{message:action+' game#'+gameId,display,planEdit});
             }}
             onOpen={gameId => { setTrial(null); events.emit('studio:select-game',{gameId}); }}
-            onClose={() => setTrial(null)} onSaved={refreshGames} />}
+            onClose={() => setTrial(null)} onSaved={refreshGames} /></Suspense>}
           <CommandPalette
             open={paletteOpen}
             onClose={() => setPaletteOpen(false)}

@@ -1,8 +1,11 @@
+import { CampaignScope, sceneTitle } from './CampaignScope.jsx';
+import { RepairPicker } from './LandingStudio.jsx';
+import { recordingScope } from '../gameplay/practice.js';
 import { api } from '../services/api.js';
 import { RuleControls } from './RuleControls.jsx';
 import { adaptPattern } from '../gameplay/rulePatterns.js';
 import { createAudioRuntime } from '../gameplay/audio.js';
-import { prepareRounds, testBranch } from '../../../shared/branchReplay.js';
+import { branchConfig, prepareRounds, testBranch } from '../../../shared/branchReplay.js';
 import '../styles/branch.css';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { actionsFor, decodeInput } from '../gameplay/evolution.js';
@@ -11,21 +14,6 @@ import { resonanceSeed, resonanceColors, resonanceEvents, resonanceGifts } from 
 import { useI18n } from '../i18n/Language.jsx';
 
 const time=n=>n==null ? '—' : (n/60).toFixed(2)+'s';
-
-export function BranchEvidence({branch}) {
-  const tr=useI18n();
-  return <section className="gp-opening gp-branch-evidence">
-    <div><strong>{tr('实玩分支')} {branch.option}</strong>
-      <span>{tr('录制中出现 {n} 次',{n:branch.count})}</span></div>
-    <table>
-      <thead><tr><th>{tr('实玩操作回放')}</th><th>{tr('首访触发')}</th><th>{tr('模拟重访')}</th></tr></thead>
-      <tbody>{branch.trials.map((run,i)=><tr key={run.seed}>
-        <th>{tr('第 {n} 局',{n:i+1})}</th><td>{time(run.first)}</td><td>{time(run.returnFirst)}</td>
-      </tr>)}</tbody>
-    </table>
-    <small>{tr('独立试跑')} · {tr('首访触发')} {branch.simulation.matched}/3 · {tr('模拟重访')} {branch.simulation.returnMatched}/3</small>
-  </section>;
-}
 
 const slot='genplay:pattern:1';
 function readPattern() {
@@ -66,15 +54,16 @@ function Timeline({trial,rule,change,length,frame,seek,which,setWhich,muted,redu
   </div>;
 }
 
-function Comparison({game,branch,recordings,change}) {
+function Comparison({game,branch,recordings,change,repairs}) {
   const tr=useI18n();
   const [index,setIndex]=useState(()=>Math.max(0,branch.trials.findIndex(t=>t.returnFirst!=null)));
   const trial=branch.trials[index];
+  const landingFrame=branch.repairs?.find(edit=>edit.trials[index].rescued)?.trials[index].frame;
   const {seed,tape}=recordings[index];
   const {rule}=branch;
   const [frame,setFrame]=useState(trial.returnFirst ?? trial.first ?? 0);
   const [side,show]=useState(0);
-  const focus=useRef('fxDelay');
+  const focus=useRef(landingFrame?'landing':'fxDelay');
   const presentation=game.config.presentation || {};
   const audio=useRef(null);
   useEffect(()=>()=>audio.current?.dispose(),[]);
@@ -89,15 +78,16 @@ function Comparison({game,branch,recordings,change}) {
   const timeline=useRef(null);
   const [playing,setPlaying]=useState(false);
   useLayoutEffect(()=>{
-    const config={...game.config,resonance:rule};
+    const config=branchConfig(game.config,rule,repairs);
     const pair=createTimeline(game,seed,[{config},{config,beacons:trial.lit,paths:trial.paths}],recordings[index].practice);
     const actions=actionsFor(game.genre);
     for (const mask of tape) pair.record(decodeInput(actions,mask));
     timeline.current=pair;
     setPlaying(false);
     const start=side ? trial.returnFirst : trial.first;
-    setFrame(start!=null ? Math.min(tape.length,start+Math.max(0,rule[focus.current] || 0)+9) : tape.length);
-  },[game,rule,seed,tape,trial]);
+    const near=focus.current==='landing' ? landingFrame : null;
+    setFrame(near ?? (start!=null ? Math.min(tape.length,start+Math.max(0,rule[focus.current] || 0)+9) : tape.length));
+  },[game,rule,seed,tape,trial,repairs]);
   useLayoutEffect(()=>{
     const pair=timeline.current;
     pair.seek(frame);
@@ -129,7 +119,8 @@ function Comparison({game,branch,recordings,change}) {
   return <>
     {recordings.length>1 && <div className="round-picker">
       {branch.trials.map((r,i)=><button key={r.seed} aria-pressed={i===index}
-        onClick={()=>setIndex(i)}>{tr('第 {n} 局',{n:i+1})}</button>)}
+        onClick={()=>setIndex(i)}>{tr('第 {n} 局',{n:i+1})} · {sceneTitle(game.genre,game.config,
+          recordingScope(game.genre,r.practice) || (game.genre==='shooter'?'1.wave':'1'),tr)} {r.worse?'!':r.returnFirst?'✓':''}</button>)}
     </div>}
     <div className="layout-side-picker">{['首访触发','模拟重访'].map((title,i)=>
       <button key={title} aria-pressed={side===i} onClick={()=>show(i)}>{tr(title)}</button>)}</div>
@@ -147,6 +138,17 @@ function Comparison({game,branch,recordings,change}) {
         </article>;
       })}
     </div>
+    {trial.falls && !!repairs.length && <div className="branch-stats">
+      <span>{tr('失误次数')} {trial.falls[0]} → {trial.falls[1+side]}</span>
+      {branch.repairs?.map(edit=>{
+        const hit=edit.trials[index];
+        if(!hit.rescued) return null;
+        const at=side ? hit.backFrame : hit.frame;
+        return <button key={edit.stage+'.'+edit.platform} className="btn-ghost" onClick={()=>seek(at)}>
+          {tr('落点 {n}',{n:edit.platform})} · {time(at)}
+        </button>;
+      })}
+    </div>}
     {trial.combat && <div className="branch-stats">
       <span>{tr('受击')} {trial.combat.hits.join(' → ')}</span>
       <span>{tr('击破')} {trial.combat.kills.join(' → ')}</span>
@@ -179,11 +181,13 @@ function Comparison({game,branch,recordings,change}) {
   </>;
 }
 
-export default function BranchReplay({game,evolution,back,review,sessionId}) {
+export default function BranchReplay({game,evolution,back,review,sessionId,landing,combination}) {
   const tr=useI18n();
   const {genre,config}=game;
   const {recordings,branches}=evolution;
-  const [option,setOption]=useState(0);
+  const [option,setOption]=useState((combination?.option ?? 1)-1);
+  const [repairIds,choose]=useState(()=>combination?.repairIds || (landing==null ? [] : [landing]));
+  const repairs=useMemo(()=>repairIds.map(i=>evolution.landings[i]),[repairIds,evolution]);
   const [draft,edit]=useState(null);
   const [busy,wait]=useState(false);
   const [error,fail]=useState('');
@@ -193,10 +197,15 @@ export default function BranchReplay({game,evolution,back,review,sessionId}) {
   const adapted=adaptPattern(saved,genre);
   const rounds=useMemo(()=>prepareRounds(genre,config,recordings),[genre,config,recordings]);
   const branch=useMemo(()=>{
-    if(!draft && branches[option]) return branches[option];
+    if(!draft && branches[option] && !repairs.length) return branches[option];
     const seed=resonanceSeed(genre);
-    return testBranch(genre,config,rounds,draft || {...seed,returnChain:seed.chain});
-  },[draft,branches,option,genre,config,rounds]);
+    const last=rounds.at(-1);
+    const scope=recordingScope(genre,last.practice);
+    const observed=Object.values(last.base.stats).filter(v=>v.chain.length===1).sort((a,b)=>b.count-a.count);
+    const chain=observed[0]?.chain || seed.chain;
+    const rule=draft || branches[option]?.rule || {...seed,chain,returnChain:chain,...(scope && {scope})};
+    return testBranch(genre,config,rounds,rule,repairs);
+  },[draft,branches,option,genre,config,rounds,repairs]);
   const change=patch=>{edit({...branch.rule,...patch});fail('');};
   function storePattern() {
     const pattern={genre,rule:branch.rule};
@@ -204,12 +213,12 @@ export default function BranchReplay({game,evolution,back,review,sessionId}) {
     catch {fail('无法在本机保存规则。');}
   }
   async function submit() {
-    if(!draft && branches[option]) return review(option+1,evolution.replayId);
+    if(!draft && branches[option] && !repairs.length) return review(option+1,evolution.replayId);
     wait(true);
     try {
       const {seed,tape,practice}=recordings.at(-1);
       const {result}=await api.editorAction('compare_feel',{gameId:game.id,seed,recording:{
-        updatedAt:game.updatedAt,replayId:evolution.replayId,tape,practice,previous:recordings.slice(0,-1),rule:branch.rule,
+        updatedAt:game.updatedAt,replayId:evolution.replayId,tape,practice,previous:recordings.slice(0,-1),rule:branch.rule,repairIds,
       }},sessionId);
       if(!alive.current) return;
       if(!result?.ok || !result.replayId) throw new Error(result?.error || '当前回放没有验证过这个分支。');
@@ -224,9 +233,17 @@ export default function BranchReplay({game,evolution,back,review,sessionId}) {
       </button>)}
     </div>
     <fieldset disabled={busy} className="branch-desk">
-      <div><Comparison key={option} game={game} branch={branch} recordings={recordings} change={change}/></div>
+      <div><Comparison key={option} repairs={repairs} game={game} branch={branch} recordings={recordings} change={change}/></div>
       <div className="relay-panel branch-settings">
         <b>{tr('编排实玩规则')}</b>
+        <CampaignScope genre={genre} config={config} scope={branch.rule.scope} onChange={scope=>{
+          const next={...branch.rule};
+          if(scope) next.scope=scope;
+          else delete next.scope;
+          edit(next); fail('');
+        }}/>
+        {!!evolution.landings?.length && <RepairPicker landings={evolution.landings} selected={repairIds}
+          change={values=>{choose(values);fail('');}}/>}
         <RuleControls genre={genre} rule={branch.rule} change={change} phaseRooms={config.phaseRooms}
           muted={config.presentation?.muted} reducedMotion={config.presentation?.reducedMotion}/>
         <div className="branch-library">
@@ -238,9 +255,9 @@ export default function BranchReplay({game,evolution,back,review,sessionId}) {
     </fieldset>
     <div className="trial-actions">
       <span role="status" className="branch-status" data-valid={branch.valid}>
-        {tr(branch.valid?'已通过首访和重访复测':branch.trials.some(t=>t.worse)?'有回放退步，请调整规则。':'本组操作未能触发首访和重访。')}
+        {tr(branch.valid?'已通过首访和重访复测':branch.repairs===null?'组合未能保留所有落点或通过三关。':branch.trials.some(t=>t.worse)?'有回放退步，请调整规则。':'本组操作未能触发首访和重访。')}
       </span>
-      <button className="btn-ghost" disabled={busy} onClick={back}>{tr('返回回放')}</button>
+      <button className="btn-ghost" disabled={busy} onClick={back}>{tr(landing!=null?'落点工坊':'返回回放')}</button>
       <button className="btn-primary" disabled={busy || !branch.valid || !review} onClick={submit}>{tr(busy?'试算中…':'生成待确认计划')}</button>
     </div>
     {error && <p role="alert">{tr(error)}</p>}
