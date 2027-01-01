@@ -21,6 +21,7 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
   const [evolution, setEvolution] = useState(null);
   const [layout,setLayout]=useState(false);
   const [branch,setBranch]=useState(false);
+  const [landing,setLanding]=useState(null);
   const [opening,setOpening]=useState(null);
   const [echo, setEcho] = useState(request.payload?.echo);
   const [saved, setSaved] = useState({});
@@ -35,6 +36,7 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
     setGame(null);
     setOpening(null);
     setBranch(false);
+    setLanding(null);
     setLayout(false);
     setError('');
     setEvolution(null);
@@ -65,13 +67,16 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
       </header>
       {error ? <p role="alert">{error}</p> : game
         ? layout && evolution.landings?.length
-          ? <LandingComparison game={game} evolution={evolution} back={()=>setLayout(false)}
+          ? <LandingComparison game={game} evolution={evolution} initial={landing ?? 0}
+              back={()=>{setLayout(false);setLanding(null);}}
+              compose={evolution.canCompose && (choice=>{setLanding(choice);setLayout(false);setBranch(true);})}
               review={onStudy && (landing=>submit('从实玩修复落点',{landing}))}/>
           : layout
           ? <LayoutComparison game={game} evolution={evolution} back={()=>setLayout(false)}
               review={onStudy && (pace=>submit(evolution.boardStudy?'从实玩生成关卡':'从实玩生成赛道',{pace}))}/>
           : branch
-          ? <BranchReplay game={game} evolution={evolution} back={()=>setBranch(false)}
+          ? <BranchReplay game={game} evolution={evolution} landing={landing} combination={branch==='combine' ? evolution.combination : null}
+              back={()=>{setBranch(false);if(landing!=null) setLayout(true);}}
               sessionId={sessionId}
               review={onStudy && ((option,replayId)=>submit('从实玩生成分支',{option,replayId}))}/>
           : opening
@@ -84,14 +89,14 @@ export default function TrialStudio({ request, sessionId, onSession, onClose, on
           ? <PlayRecorder game={game} seed={seed} sessionId={sessionId} onSession={onSession}
               previous={evolution?.recordings} onBack={() => setRecording(false)}
               onResult={result => { setEvolution(result); setRecording(false); }} />
-          : <Session game={game} onLayout={()=>setLayout(true)} onBranch={()=>setBranch(true)} sessionId={sessionId} onStudy={setOpening} initialSeed={seed} onSaved={onSaved} evolution={evolution}
+          : <Session game={game} onCampaign={onStudy && (()=>submit('从实玩编排战役'))} onLayout={()=>setLayout(true)} onBranch={()=>setBranch(true)} onCombine={()=>setBranch('combine')} sessionId={sessionId} onStudy={setOpening} initialSeed={seed} onSaved={onSaved} evolution={evolution}
               saved={saved} setSaved={setSaved} onRecord={startRecording} onEcho={setEcho} />
         : <p role="status">{tr("正在读取已保存的作品…")}</p>}
     </dialog>
   );
 }
 
-function Session({ game, sessionId, onStudy, onLayout, onBranch, initialSeed, onSaved, evolution, onRecord, saved, setSaved, onEcho }) {
+function Session({ game, sessionId, onCampaign, onStudy, onLayout, onBranch, onCombine, initialSeed, onSaved, evolution, onRecord, saved, setSaved, onEcho }) {
   const tr = useI18n();
   const [demoSeed, setDemoSeed] = useState(initialSeed);
   const [index, setIndex] = useState((evolution?.rounds.length || 1) - 1);
@@ -243,6 +248,19 @@ function Session({ game, sessionId, onStudy, onLayout, onBranch, initialSeed, on
         <span>{tr("每局试算")} {evolution.candidates} {tr("档，先减少退步，再争取更多改善。")}</span>
         {evolution.landingIssue && <span>{tr(evolution.landingIssue)}</span>}
         {!edited && !move && !round.better.length && !evolution.landings && <span>{tr("这局没有分支超过原版。")}</span>}
+      </div>}
+      {evolution?.campaign && evolution.replayId && <div className="trial-combination">
+        <div><strong>{tr('战役导演')}</strong>
+          <span>{tr('已验证 {n} 个场景的首访与重访。',{n:evolution.campaign.scenes.length})}
+            {evolution.campaign.repairs && ' · '+tr('合并落点')+' × '+evolution.campaign.repairs.length}</span>
+        </div>
+        <button className="btn-primary" disabled={!!busy || !onCampaign} onClick={onCampaign}>{tr('从实玩编排战役')} →</button>
+      </div>}
+      {evolution?.combination && evolution.replayId && <div className="trial-combination">
+        <div><strong>{tr('合并实玩改动')}</strong>
+          <span>{tr('合并 {n} 个落点和一条规则，减少 {saved} 次失误。',{n:evolution.combination.repairIds.length,saved:evolution.combination.saved})}</span>
+        </div>
+        <button className="btn-primary" disabled={!!busy} onClick={onCombine}>{tr('预览组合')} →</button>
       </div>}
       {advice && <section className="play-coach" aria-label={tr("GenPlay 实玩建议")}>
         <div>

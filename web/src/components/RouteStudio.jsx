@@ -120,7 +120,7 @@ export function LayoutEvidence({study,board=false,showPace=true}) {
   </div>;
 }
 
-export function Replay({game,recording,proof,lag=0,run,mark,overlay}) {
+export function Replay({game,recording,proof,lag=0,run,mark,overlay,onStage}) {
   const tr=useI18n();
   const canvas=useRef(null);
   const original=useRef(null);
@@ -140,6 +140,10 @@ export function Replay({game,recording,proof,lag=0,run,mark,overlay}) {
   },[recording,game,config,genre]);
   const {first,interval,finish}=useMemo(()=>board ? {finish:run?.frames} : sprintPilot(config,lag).state.timing,[config,lag,board,run]);
   const limit=pair ? pair.timeline.length : finish;
+  const stage=run?.stages?.findIndex(at=>frame<at);
+  useEffect(()=>{
+    if(onStage && run?.stages) onStage(stage===-1 ? run.stages.length : stage+1);
+  },[stage,run,onStage]);
   const jump=at=>{play(false);setFrame(Math.min(limit,Math.max(0,at)));};
   const previousPair=useRef(pair);
   useLayoutEffect(()=>{

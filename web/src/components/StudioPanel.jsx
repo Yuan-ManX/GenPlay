@@ -1086,6 +1086,9 @@ export default function StudioPanel({ library, trialOpen, gameId, onGamesChange,
                 {game.genre==='adventure' &&
                   <button className="btn-ghost btn-sm" onClick={()=>{setTab('rooms');setSurface('edit');}}>
                     <Icon name="compass" size={15}/>{tr('双相遗迹')}</button>}
+                {['platformer','adventure','shooter'].includes(game.genre) && game.config?.resonance?.mode!=='off' &&
+                  <button className="btn-ghost btn-sm" onClick={()=>events.emit('chat:send',{message:'战役导演 game#'+game.id,display:tr('战役导演'),showPlan:true})}>
+                    <Icon name="compass" size={15}/>{tr('战役导演')}</button>}
                 {companionGenres.includes(game.genre) &&
                   <button className="btn-ghost btn-sm" onClick={()=>{setTab('motion');setSurface('edit');}}>
                     <Icon name="create" size={15}/>{tr('动态伙伴')}</button>}

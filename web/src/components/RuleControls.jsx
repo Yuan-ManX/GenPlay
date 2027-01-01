@@ -1,3 +1,4 @@
+import {sceneTitle} from './CampaignScope.jsx';
 import { createAudioRuntime } from '../gameplay/audio.js';
 import { useEffect, useRef } from 'react';
 import { useI18n } from '../i18n/Language.jsx';
@@ -58,6 +59,21 @@ function FeedbackPreview({rule,muted,reducedMotion}) {
 }
 
 
+export function FeedbackFields({rule,change,muted,reducedMotion,effectsOnly=false}) {
+  const tr=useI18n();
+  return (
+      <div className="relay-fields">
+        {Object.entries(resonanceFields).filter(([key])=>!effectsOnly || !['gift','returnGift'].includes(key)).map(([key,choices])=><label key={key}>
+          {tr(fieldNames[key])} {key==='color' && <span style={{color:resonanceColors[rule.color]}}>◆</span>}
+          <select value={rule[key]} onChange={e=>change({[key]:e.target.value})}>
+            {Object.entries(key==='color'?colors:choices).map(([k,v])=><option key={k} value={k}>{tr(v)}</option>)}
+          </select>
+        </label>)}
+        <FeedbackPreview rule={rule} muted={muted} reducedMotion={reducedMotion}/>
+      </div>
+  );
+}
+
 export function RuleControls({genre,rule,change,muted,reducedMotion,phaseRooms}) {
   const tr=useI18n();
   function sequence(key,title) {
@@ -87,28 +103,26 @@ export function RuleControls({genre,rule,change,muted,reducedMotion,phaseRooms})
         <input type="range" min="1" max="8" value={rule.span} onChange={e=>change({span:Number(e.target.value)})}/>
         <b>{rule.span}s</b>
       </label>
-      <div className="relay-fields">
-        {Object.entries(resonanceFields).map(([key,choices])=><label key={key}>
-          {tr(fieldNames[key])} {key==='color' && <span style={{color:resonanceColors[rule.color]}}>◆</span>}
-          <select value={rule[key]} onChange={e=>change({[key]:e.target.value})}>
-            {Object.entries(key==='color'?colors:choices).map(([k,v])=><option key={k} value={k}>{tr(v)}</option>)}
-          </select>
-        </label>)}
-        <FeedbackPreview rule={rule} muted={muted} reducedMotion={reducedMotion}/>
-      </div>
+      <FeedbackFields {...{rule,change,muted,reducedMotion}}/>
       {[rule.gift,rule.returnGift].includes('passage') && <small>{tr(genre==='shooter'?'原地开启两秒弹幕通道，仍需避开敌机。':genre==='platformer'?'储存一次额外的空中跳跃。':phaseRooms?'双相遗迹中的守卫暂停两秒。':'捷径会保留。每次到访首次穿过绿门可暂停守卫两秒。')}</small>}
       <small>{tr('连续完成指定动作。触发后冷却 1.5 秒。')}</small>
   </>;
 }
 
-export function RuleSummary({genre,rule}) {
+export function RuleSummary({genre,rule,config}) {
   const tr=useI18n();
   return <div className="gp-rule-summary">
+    {rule.scope && <span>{tr('规则范围')} · {sceneTitle(genre,config,rule.scope,tr)}</span>}
     <strong style={{color:resonanceColors[rule.color]}}>
       {rule.chain.map(key=>tr(resonanceEvents[genre][key])).join(' → ')} · {rule.span}s
     </strong>
     {rule.returnChain && <strong>{tr('重访连锁')} · {rule.returnChain.map(key=>tr(resonanceEvents[genre][key])).join(' → ')}</strong>}
     <span>{tr('首次奖励')} · {tr(resonanceFields.gift[rule.gift])}　{tr('重访奖励')} · {tr(resonanceFields.gift[rule.returnGift])}</span>
     <small>{tr(colors[rule.color])} · {tr(resonanceFields.motion[rule.motion])} · {tr(resonanceFields.cue[rule.cue])}</small>
+    {['actorDelay','cameraDelay','fxDelay','cueDelay'].some(k=>rule[k]>=0) && <small>
+      {[['角色',rule.actorDelay],['镜头',rule.cameraDelay],['动效',rule.fxDelay ?? 0],
+        ['音效',rule.cue==='silent'? -1 : rule.cueDelay ?? 0]]
+        .filter(([,delay])=>delay>=0).map(([name,delay])=>tr(name)+' +'+delay+' '+tr('帧')).join(' · ')}
+    </small>}
   </div>;
 }

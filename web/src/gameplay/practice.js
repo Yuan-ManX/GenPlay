@@ -11,6 +11,20 @@ export function practiceStages(genre,config) {
   return [];
 }
 
+export function recordingScope(genre,practice) {
+  if(!practice) return;
+  if(genre==='shooter') return practice.stage+(practice.boss?'.boss':'.wave');
+  return String(practice.stage);
+}
+
+export function scopeStart(genre,scope,recorded) {
+  if(!scope) return recorded;
+  const stage=Number(scope[0]);
+  if(genre!=='shooter') return {stage};
+  return {stage,boss:scope.endsWith('.boss') || (!scope.includes('.') && !!recorded?.boss),
+    kit:recorded?.stage===stage ? recorded.kit : Array(stage-1).fill(0)};
+}
+
 // A rehearsal describes only a stage and legitimate loadout choices. The
 // engine constructs a fresh world and never accepts a recording's game state.
 export function practiceStart(genre,config,start) {

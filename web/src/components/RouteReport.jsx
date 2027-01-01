@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPilot, probeResonance } from '../../../agent/core/resonanceProbe.js';
 import { campaignConfig } from '../../../shared/campaignDesign.js';
-import { resonanceEvents, resonanceGifts } from '../gameplay/resonance.js';
+import { scopeStart } from '../gameplay/practice.js';
+import { withCampaignRule, resonanceEvents, resonanceGifts } from '../gameplay/resonance.js';
 import { useI18n } from '../i18n/Language.jsx';
 import { api } from '../services/api.js';
 import '../styles/routes.css';
 
-function Replay({genre,config,seed,index,attempt,back}) {
+function Replay({genre,config,seed,index,attempt,back,scene}) {
   const tr=useI18n();
   const canvas=useRef(null);
   const pilot=useRef(null);
@@ -16,7 +17,7 @@ function Replay({genre,config,seed,index,attempt,back}) {
   const [end,setEnd]=useState(back ? 900 : attempt.frames);
   useEffect(()=>{
     if(!pilot.current || frame<pilot.current.frame) {
-      pilot.current={run:createPilot(genre,config,seed,index,back ? attempt.lit : [],back ? attempt.paths : undefined),frame:0};
+      pilot.current={run:createPilot(genre,config,seed,index,back ? attempt.lit : [],back ? attempt.paths : undefined,scene),frame:0};
     }
     const {run}=pilot.current;
     const {frames}=run.advance(frame);
@@ -42,7 +43,8 @@ function Replay({genre,config,seed,index,attempt,back}) {
     return ()=>cancelAnimationFrame(raf);
   },[playing,end]);
   function seek(n) { setPlaying(false); setFrame(n); }
-  const gift=back ? config.resonance.returnGift : config.resonance.gift;
+  const rule=scene?.scope ? config.stageRules[scene.scope] : config.resonance;
+  const gift=back ? rule.returnGift : rule.gift;
   return <>
     <canvas width="1280" height="800" ref={canvas} aria-label={tr('路线回放')}/>
     <div className="gp-route-scrub">
@@ -71,7 +73,7 @@ export function RouteReport({genre,config,seed,trial,change}) {
       <button type="button" key={i} aria-pressed={index===i} onClick={()=>{setIndex(i);setBack(false);}}>
         {String(i+1).padStart(2,'0')} ✦×{hits}
       </button>)}</div>
-    <Replay key={index+':'+back} {...{genre,config,seed,index,attempt,back}}/>
+    <Replay scene={trial.scene} key={index+':'+back} {...{genre,config,seed,index,attempt,back}}/>
     <div className="gp-routes-pick">
       <button type="button" aria-pressed={!back} onClick={()=>setBack(false)}>{tr('首次试跑')}</button>
       <button type="button" aria-pressed={back} disabled={!attempt.lit.length} onClick={()=>setBack(true)}>{tr('模拟重访')}</button>
@@ -96,8 +98,9 @@ export function DesignTrial({params,genre,gameId,sourceVersion,seed,change}) {
       if(gameId && (game?.genre!==genre || (sourceVersion!==undefined && sourceVersion!==(game.updatedAt ?? null)))) {
         throw new Error(tr('版本已变化'));
       }
-      const config=gameId ? {...game.config,resonance:params} : campaignConfig(params);
-      setReport({params,seed,config,trial:probeResonance(genre,config,seed)});
+      const config=gameId ? withCampaignRule(game.config,params) : campaignConfig(params);
+      const scene={scope:params.scope,practice:scopeStart(genre,params.scope)};
+      setReport({params,seed,config,trial:probeResonance(genre,config,seed,scene)});
     } catch(error) { setReport({params,seed,error:error.message}); }
     finally { setBusy(false); }
   }
