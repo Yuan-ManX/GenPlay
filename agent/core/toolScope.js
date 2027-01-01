@@ -1,6 +1,7 @@
 // The catalog controls what the model sees, never what an action is allowed
 // to do. Core tools and new extensions remain available by default.
 const groups = [
+  [/campaign|战役|多关|跨关|多场景|キャンペーン|캠페인|campaña/i,'direct_campaign'],
   [/landing|platformer|lift|crumble|spring|移动平台|易碎平台|弹簧|落点|平台跳跃|着地|착지|aterrizaje/i,'design_landing'],
   [/snake|breakout|brick|lotus|star forge|贪吃蛇|灵蛇|潮门|打砖块|星炉|弹球|スネーク|ブロック|뱀|벽돌|serpiente|ladrillos/i,'design_board'],
   [/racing|racetrack|race course|sprint|traffic|circuit|lane change|赛车|赛道|飞驰|车道|换道|レース|レーシング|コース|레이싱|레이스|트랙|carrera|circuito|pista/i,'design_sprint'],

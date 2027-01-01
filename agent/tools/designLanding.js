@@ -1,4 +1,7 @@
-import { landingConfig, landingFields } from '../../shared/landing.js';
+import { campaignDraft } from '../core/campaignDraft.js';
+import { landingAction } from '../../shared/design.js';
+import { validResonance, withCampaignRule } from '../../web/src/gameplay/resonance.js';
+import { landingConfig } from '../../shared/landing.js';
 import { simulate } from './playTest.js';
 
 export function designLandingTool({gameService,memory}) {
@@ -6,8 +9,8 @@ export function designLandingTool({gameService,memory}) {
     name:'design_landing',requiresReview:true,reviewEdit:true,
     description:'Select a verified platformer landing from recorded misses. Preserve other islands, movement and rewards. Default to the shortest verified extension without an extra flag. Save only after approval.',
     parameters:{type:'object',required:['gameId'],additionalProperties:false,
-      properties:{gameId:{type:'string'},...landingFields}},
-    async execute({gameId,stage,platform,mechanic,value,extend,checkpoint,sessionId,signal,onProgress,reviewedDesign,expectedVersion}) {
+      properties:{gameId:{type:'string'},...landingAction.properties}},
+    async execute({gameId,stage,platform,mechanic,value,extend,checkpoint,more=[],rule,sessionId,signal,onProgress,reviewedDesign,expectedVersion}) {
       const game=await gameService.getById(gameId);
       if(game?.genre!=='platformer') return {ok:false,error:'请选择平台跳跃作品。'};
       const version=game.updatedAt ?? null;
@@ -26,18 +29,19 @@ export function designLandingTool({gameService,memory}) {
           summary:'已验证落点，确认后将另存分支。'};
       }
       if(expectedVersion!==undefined && expectedVersion!==version) return {ok:false,error:'计划或作品已更新，请核对后再试玩。'};
-      const config=landingConfig(game.config,{stage,platform,mechanic,value,extend,checkpoint});
+      if(rule && !validResonance('platformer',rule)) return {ok:false,error:'请选择有效的规则范围。'};
+      const layout=[{stage,platform,mechanic,value,extend,checkpoint},...more].reduce(landingConfig,game.config);
+      const config=rule ? withCampaignRule(layout,rule) : layout;
       const {proof}=await simulate({compare:true,landingCheck:true,config},signal,onProgress);
       if(!proof) return {ok:false,error:'未能连续通过三关，原作保持不变。'};
       if(signal?.aborted) return {ok:false,error:'已停止。'};
       if(expectedVersion!==undefined && (await gameService.getById(gameId))?.updatedAt!==version) {
         return {ok:false,error:'计划或作品已更新，请核对后再试玩。'};
       }
-      const branch=await gameService.create({
-        name:game.name.slice(0,42)+' · Sky Step',genre:game.genre,config,
-        platform:game.platform ?? 'web',status:'draft',description:game.description ?? '',
-        scripts:game.scripts,theme:game.theme,environment:game.environment,audio:game.audio,vfx:game.vfx,
-      });
+      const draft=campaignDraft(game,game.name.slice(0,42)+' · Sky Step',config);
+      draft.platform??='web';
+      draft.description??='';
+      const branch=await gameService.create(draft);
       return {ok:true,game:branch,gameId:branch.id,proof,summary:'关卡已另存为独立作品。',
         editorActions:[{type:'studio:select-game',payload:{gameId:branch.id}},{type:'sidebar:refresh-list'}]};
     },
