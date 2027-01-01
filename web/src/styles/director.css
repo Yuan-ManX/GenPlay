@@ -1,0 +1,77 @@
+.gp-rehearsal.director {width:min(1020px,96vw);padding:20px;background:linear-gradient(135deg,#221b15 0%,#171719 37%);border-color:#493729}
+.director header {gap:12px}
+.director header strong {font-size:16px;overflow-wrap:anywhere}
+.director :is(nav,aside,.director-grid) button {
+  background:#ffffff06;color:var(--text-dim);cursor:pointer;border:1px solid var(--border);
+  border-radius:9px;font:inherit;font-size:12px;font-weight:550;padding:7px 10px;line-height:1.4;
+}
+.director button:hover:not(:disabled) {color:var(--text);border-color:#ffffff50}
+.director button:disabled {opacity:.48;cursor:default}
+.director .director-scenes {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:6px;margin:16px 0}
+.director .director-scenes button {display:grid;gap:4px;text-align:left;min-width:0}
+.director .director-scenes b {font-size:13px;overflow-wrap:anywhere}
+.director :is(nav,aside,.director-grid) button[aria-pressed=true] {
+  border-color:var(--accent);background:var(--accent-soft);color:var(--accent-light)
+}
+.director-grid {display:grid;gap:18px;grid-template-columns:minmax(0,2.5fr) minmax(220px,1fr)}
+.director-grid>div {min-width:0}
+.director :is(.director-modes,.director-options,.director-scrub,.director-transport,.director-metric) {
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px
+}
+.director-modes {margin-bottom:9px}
+.director-canvas {width:100%;height:auto;display:block;border-radius:12px;background:var(--bg)}
+.director .director-scrub {padding:12px 0;flex-wrap:nowrap}
+.director-scrub input {flex:1;min-width:40px;accent-color:var(--brand);cursor:pointer}
+.director-scrub output {font-size:12px;font-variant-numeric:tabular-nums;color:var(--text-dim)}
+.director-transport button:last-child {margin-left:auto}
+.director-transport .director-mark {color:var(--accent-light);background:none;border-color:transparent}
+.director aside {min-width:0;padding:16px;background:#100f0ed9;border:1px solid var(--border);border-radius:13px}
+.director aside h3 {margin:0 0 12px;font-size:16px}
+.director-options button {flex:auto}
+.director aside section {display:grid;gap:6px;border-bottom:1px solid var(--border);padding:16px 0}
+.director aside section strong {line-height:1.55;font-size:14px}
+.director aside section b {font-size:12px}
+.director-metric {padding:14px 0 6px;justify-content:space-between}
+.director-metric strong {color:#7adac1;font-size:18px;font-variant-numeric:tabular-nums}
+.director aside>small {display:block;line-height:1.65}
+.director footer {margin-top:18px;padding-top:14px;border-top:1px solid var(--border)}
+@media(max-width:760px) {
+  .gp-rehearsal.director {padding:12px}
+  .director header {gap:6px}
+  .director header small {display:none}
+  .director .director-scenes {grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:8px 0}
+  .director .director-scenes button {padding:7px 5px;font-size:11px}
+  .director .director-scenes b {font-size:11px}
+  .director-grid {grid-template-columns:100%;gap:10px}
+  .director aside {padding:10px;display:grid;grid-template-columns:1fr 1fr;column-gap:8px}
+  .director aside>:not(section) {grid-column:1/-1}
+  .director aside section {padding:10px 0}
+  .director aside section strong {font-size:12px}
+  .director aside h3 {display:none}
+  .director .director-scrub {padding:8px 0}
+  .director .director-transport {gap:4px}
+  .director .director-transport button:first-child:has(+button) {font-size:0}
+  .director .director-transport button:first-child:has(+button)::before {content:'↻';font-size:13px}
+  .director .director-transport button {padding:6px;font-size:11px}
+  .director-metric {padding-top:6px}
+  .director footer {margin-top:8px;padding-top:8px}
+}
+.director-runs {display:flex;gap:4px;margin:5px 0 8px}
+.director .director-runs button {padding:5px 3px;flex:auto;font-size:11px}
+.director-heading {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:10px}
+.director .director-heading h3 {margin:0;font-size:14px;display:block}
+.director .director-heading button {font-size:11px;padding:4px 6px;flex:none}
+.director .director-cues .relay-fields {grid-template-columns:repeat(2,minmax(0,1fr));font-size:12px;margin-bottom:14px}
+.director-cues select {display:block;min-width:0;width:100%;margin-top:5px;background:var(--surface-2);color:var(--text);border:1px solid var(--border-strong);border-radius:8px;padding:6px 3px;font:inherit}
+.director-cues>label {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px;font-size:12px;min-height:38px;border-top:1px solid var(--border)}
+.director-cues input {accent-color:var(--brand);min-width:0}
+.director-cues input[type=range] {width:100%}
+.director-cues span {display:flex;align-items:center;gap:4px;min-width:64px}
+.director-cues output {min-width:40px;text-align:right;color:var(--accent-light);font-variant-numeric:tabular-nums}
+.director-cues>button {margin-top:10px}
+@media(max-width:760px) {
+  .director footer {position:sticky;bottom:-12px;margin:8px -12px -12px;padding:8px 12px;background:var(--surface)}
+  .director footer small {display:none}
+  .director-grid {padding-bottom:2px}
+  .director .director-cues .relay-fields {gap:8px}
+}

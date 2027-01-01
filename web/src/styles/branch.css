@@ -37,7 +37,10 @@
 .branch-track output {min-width:36px; text-align:right; font-variant-numeric:tabular-nums}
 .branch-stats {margin-top:10px; font:600 13px system-ui; color:#86ecd2; flex-wrap:wrap}
 .branch-stats span {border-radius:6px; background:#49e8ca11; padding:5px 8px}
-.branch-replay .trial-actions {margin-top:10px}
+.branch-replay .trial-actions {
+  margin-top:10px; position:sticky; bottom:-1px; padding:10px 0;
+  background:var(--bg-soft); border-top:1px solid var(--border); z-index:1;
+}
 .branch-status {margin-right:auto; font:600 13px system-ui; color:#ffbf88}
 .branch-status[data-valid=true] {color:#9af6d8}
 @media(max-width:830px) {
@@ -54,3 +57,26 @@
  .branch-status {width:100%}
  .branch-desk .branch-timeline {padding:8px}
 }
+
+.campaign-scope, .repair-picker label {
+  display:grid; gap:5px; color:var(--text-dim); font:500 12px system-ui;
+}
+.campaign-scope select, .repair-picker select {
+  min-width:0; width:100%; font:500 13px system-ui; border-radius:8px;
+}
+.branch-settings .campaign-scope select {color:#ffbc7b; background:#ff821010; border-color:#ff982b61}
+.repair-picker {
+  background:linear-gradient(115deg,#6be8d50f,transparent);
+  border:1px solid #89e6d333; padding:10px; border-radius:10px;
+  display:grid; gap:9px;
+}
+.repair-picker label:has(select:disabled) {opacity:.7}
+@media(min-width:831px) {
+  .branch-settings .repair-picker label {display:flex; justify-content:space-between; align-items:center}
+  .branch-settings .repair-picker label>span {flex:1; min-width:0}
+  .branch-settings .repair-picker label select {width:55%; font-size:12px}
+}
+.repair-picker strong {display:flex; justify-content:space-between; font-weight:600}
+.repair-picker strong span {color:#78e7d6; font:600 12px monospace}
+.branch-settings select option {background:#222226; color:var(--text)}
+.gp-rehearsal>.round-picker {flex-wrap:wrap; margin:8px 0}

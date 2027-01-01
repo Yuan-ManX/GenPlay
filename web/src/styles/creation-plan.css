@@ -53,7 +53,7 @@
 .gp-rehearsal :is(header,footer) button:not(.btn-primary) {
   color:inherit; font:inherit; border-radius:9px; padding:7px 10px; border:1px solid var(--border); background:var(--surface-2); cursor:pointer;
 }
-.gp-rehearsal header div { display:flex; gap:4px }
+.gp-rehearsal header div { display:flex; gap:4px; flex-wrap:wrap }
 .gp-rehearsal header div button[aria-pressed=true]:not(.btn-primary) { border-color:var(--accent); color:var(--accent-light); background:var(--accent-soft) }
 .gp-rehearsal-stats,.gp-rehearsal small { color:var(--text-dim); font-size:12px; font-variant-numeric:tabular-nums }
 .gp-rehearsal-stats:not(:empty) { margin:10px 0; gap:6px 14px }
@@ -92,3 +92,8 @@
 .gp-replay-results [data-result=faster] strong {color:#68e1bf}
 .gp-replay-results [data-result=worse] strong {color:#ffad9c}
 .gp-replay-results small {margin:0}
+.gp-campaign-summary {display:grid;gap:6px;margin:12px 0 6px;padding:10px;border:1px solid var(--border);border-radius:10px;background:#0b090877;font-size:12px}
+.gp-campaign-summary>strong {color:var(--accent-light)}
+.gp-campaign-summary>div {display:grid;gap:7px;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;align-items:baseline}
+.gp-campaign-summary span+span,.gp-campaign-summary small {color:var(--text-dim)}
+.gp-campaign-summary b {color:#7adac1;font-variant-numeric:tabular-nums}

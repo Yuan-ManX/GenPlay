@@ -12,11 +12,23 @@ export const resonanceColors = {amber:'#ffad50',ice:'#63f5ff',rose:'#ff81ac',jad
 export const resonanceFields = {
   gift:resonanceGifts, returnGift:resonanceGifts, motion:resonanceMotions, cue:resonanceCues, color:resonanceColors,
 };
+// A local rule overrides the campaign default only while its scene is active.
+export function validScope(genre,scope,count=genre==='adventure'?4:3) {
+  if(scope===undefined) return true;
+  if(typeof scope!=='string' || !/^[1-4](?:\.(?:wave|boss))?$/.test(scope)) return false;
+  return +scope[0]<=count && (!scope.includes('.') || genre==='shooter');
+}
+
+export function withCampaignRule(config,rule) {
+  if(!rule.scope) return {...config,resonance:rule};
+  return {...config,stageRules:{...config.stageRules,[rule.scope]:rule}};
+}
+
 export function validResonance(genre,rule) {
   const events=resonanceEvents[genre];
   const validChain=chain=>Array.isArray(chain) && chain.length>=1 && chain.length<=4 &&
     chain.every(e=>typeof e==='string' && Object.hasOwn(events,e));
-  return !!events && validChain(rule?.chain) && (rule.returnChain===undefined || validChain(rule.returnChain)) &&
+  return !!events && validScope(genre,rule?.scope) && validChain(rule?.chain) && (rule.returnChain===undefined || validChain(rule.returnChain)) &&
     ['actorDelay','cameraDelay'].every(k=>rule[k]===undefined || (Number.isInteger(rule[k]) && rule[k]>=-1 && rule[k]<=30)) &&
     ['fxDelay','cueDelay'].every(k=>rule[k]===undefined || (Number.isInteger(rule[k]) && rule[k]>=0 && rule[k]<=30)) &&
     Number.isInteger(rule.span) && rule.span>=1 && rule.span<=8 &&
@@ -44,7 +56,8 @@ export function readResonance(id,genre) {
         .map(({chain,count,frames})=>({chain,count,frames})),
     }));
     const paths=Array.isArray(data.paths) ? [...new Set(data.paths.filter(n=>[1,2,3,4].includes(n)))] : [];
-    return {runs:data.runs,history,...(paths.length && {paths}),beacons:[...new Set(data.beacons.filter(n=>Number.isInteger(n) && n>=1 && n<=4))]};
+    return {runs:data.runs,history,...(paths.length && {paths}),beacons:[...new Set(data.beacons.filter(n=>
+      (Number.isInteger(n) && n>=1 && n<=4) || (genre==='shooter' && typeof n==='string' && n.includes('.') && validScope(genre,n))))]};
   } catch { return emptyEcho(); }
 }
 
@@ -97,8 +110,11 @@ function newRelay(genre,config,id,previous) {
   }
   const authored=config?.resonance;
   const fixed=validResonance(genre,authored);
-  return {genre,id,memory,rule:fixed?authored:directResonance(memory)[0]?.rule,
-    fixed,level:0,chain:[],stats:{},clears:0,lit:[],last:-1000,fx:null,progress:0};
+  const defaults=fixed ? authored : directResonance(memory)[0]?.rule;
+  const stages=Object.fromEntries(Object.entries(config?.stageRules || {}).filter(
+    ([key,rule])=>key===rule?.scope && validResonance(genre,rule)));
+  return {genre,id,memory,defaults,stages,defaultFixed:fixed,
+    level:0,chain:[],stats:{},clears:0,lit:[],last:-1000,fx:null,progress:0};
 }
 
 function activeChain(rule,restored) {
@@ -156,6 +172,8 @@ function rememberCombo(r,chain,frames) {
 export function relayEvent(s,event) {
   const r=s.relay;
   if(!r || s.over) return;
+  // A boss can enter during the same update as a graze.
+  selectScene(s,r);
   r.chain.push({event,frame:s.frame});
   r.chain=r.chain.filter(e=>s.frame-e.frame<=480).slice(-4);
   for(let i=0;i<r.chain.length;i++) {
@@ -179,7 +197,9 @@ export function relayEvent(s,event) {
   if(s.frame-r.last<90) return;
   r.last=s.frame;
   r.clears++;
-  if(!r.lit.includes(s.level)) r.lit.push(s.level);
+  r.triggerScope=r.rule.scope;
+  r.triggerRestored=r.restored;
+  if(!r.lit.includes(r.beacon)) r.lit.push(r.beacon);
   r.activeGift=r.restored?r.rule.returnGift:gift;
   applyGift(s,r.activeGift);
   r.fx={frame:s.frame,x:s.player.x+s.player.w/2,y:s.player.y+s.player.h/2};
@@ -202,19 +222,35 @@ function finishRelay(s) {
   }
 }
 
-function syncRelay(s) {
-  const r=s.relay;
-  if(!r) return;
-  if(r.level!==s.level) {
-    r.level=s.level; r.chain=[]; r.progress=0; r.fx=null; r.soundAt=null;
-    if(r.genre==='adventure' && !s.phaseRooms && r.memory.paths?.includes(s.level)) openPassage(s,true);
-    r.restored=false;
+function selectScene(s,r) {
+  const phase=r.genre==='shooter' ? s.phase : null;
+  if(r.level===s.level && (phase===r.phase || phase==='refit')) return;
+  r.phase=phase;
+  const phaseKey=phase && s.level+'.'+phase;
+  const local=r.stages[phaseKey] || r.stages[s.level];
+  const rule=local || r.defaults;
+  if(r.level===s.level && r.rule===rule) return;
+  if(r.rule!==rule) {
+    r.last=-1000;
+    if(r.genre==='shooter') s.corridor=null;
   }
-  if(!r.restored && r.memory.beacons.includes(s.level)) {
+  r.rule=rule;
+  r.fixed=!!local || r.defaultFixed;
+  r.level=s.level; r.chain=[]; r.progress=0; r.fx=null; r.soundAt=null;
+  r.beacon=r.stages[phaseKey] ? phaseKey : s.level;
+  if(r.genre==='adventure' && !s.phaseRooms && r.memory.paths?.includes(s.level)) openPassage(s,true);
+  r.restored=false;
+  if(r.memory.beacons.includes(r.beacon)) {
     r.restored=true;
     applyGift(s,'charge');
     s.hurt=Math.max(150,s.hurt);
   }
+}
+
+function syncRelay(s) {
+  const r=s.relay;
+  if(!r) return;
+  selectScene(s,r);
   if(r.soundAt===s.frame) { r.sound=r.rule.cue; r.soundAt=null; }
   if(r.progress && s.frame-r.started>60*r.rule.span) r.progress=0;
   if(s.over) finishRelay(s);
@@ -264,19 +300,20 @@ function drawRelay(s,c,tr,project) {
   const r=s.relay;
   if(!r || s.phase==='refit') return;
   if(s.over) {
-    const next=r.fixed?r.rule:directResonance(r.memory)[0]?.rule;
+    const next=r.stages['1.wave'] || r.stages[1] || (r.defaultFixed?r.defaults:directResonance(r.memory)[0]?.rule);
+    const returning=r.memory.beacons.includes(r.stages['1.wave']?'1.wave':1);
     if(!next) return;
     c.save();
     c.fillStyle='#071526ed'; c.fillRect(117,273,406,36);
     c.fillStyle=resonanceColors[next.color]; c.font='bold 14px system-ui'; c.textAlign='center'; c.textBaseline='middle';
-    c.fillText(tr('下一局规则')+' · '+activeChain(next,r.memory.beacons.includes(1)).map(e=>tr(resonanceEvents[r.genre][e])).join(' › ')+' → '+
-      tr(resonanceGifts[r.memory.beacons.includes(1)?next.returnGift:next.gift]),320,291,395);
+    c.fillText(tr('下一局规则')+' · '+activeChain(next,returning).map(e=>tr(resonanceEvents[r.genre][e])).join(' › ')+' → '+
+      tr(resonanceGifts[returning?next.returnGift:next.gift]),320,291,395);
     c.restore();
     return;
   }
   c.save();
   const color=resonanceColors[r.rule?.color] || '#ffbc68';
-  if(r.restored || r.lit.includes(s.level)) {
+  if(r.restored || r.lit.includes(r.beacon)) {
     c.fillStyle=color;
     c.font='bold 20px system-ui'; c.textAlign='center';
     c.fillText('✦',165,32);
