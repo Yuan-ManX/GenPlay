@@ -3,7 +3,7 @@ import { projectPlan } from './planRehearsal.js';
 import { canRehearse, designActions } from '../../shared/design.js';
 import { arrangeRooms, roomDraft } from '../../shared/phaseRooms.js';
 import { composeMotion } from '../../shared/companion.js';
-import { creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
+import { sceneEffectSchema, branchPatch, creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
 import { randomUUID } from 'node:crypto';
 import { toolLabel } from '../../shared/genplay.js';
 import { MODIFYING_TOOLS } from './undoManager.js';
@@ -19,7 +19,12 @@ const supported = new Set([...creates, 'forge_resonance','tweak_params','edit_co
   'play_test','run_game','debug_game','lint_scripts','audit_accessibility','analyze_fun_factor',
   'describe_game','build_playable','compose_music','configure_physics','generate_tutorial',
   'apply_scenario','balance_game','configure_presentation','compare_feel']);
+const combineCommands=new Set(['合并实玩改动','combine replay edits','リプレイの変更を統合','리플레이 변경 합치기','combinar cambios de repeticiones']);
+const campaignCommands=['战役导演','编排战役','campaign director','direct campaign','キャンペーン演出','캠페인 연출','dirigir campaña'];
+const recordedCampaign=['从实玩编排战役','direct campaign from replays','リプレイでキャンペーン演出','리플레이로 캠페인 연출','dirigir campaña con repeticiones'];
 const commands = new Map([
+  ...[...campaignCommands,...recordedCampaign].map(text=>[text,'campaign']),
+  ...[...combineCommands].map(text=>[text,'branch']),
   ['动态伙伴','motion'],['animate companion','motion'],['motion companion','motion'],
   ['動く相棒','motion'],['움직이는 동료','motion'],['compañero animado','motion'],
   ['实玩分支','branch'],['从实玩生成分支','branch'],['branch from replays','branch'],
@@ -252,7 +257,7 @@ async function previewDesign(agent,request,parts,first,focusGameId,previousTrial
     fallback = true;
   }
   if (fork && game && !first.problem) {
-    const {steps,error}=compileDesign(agent,{forge_resonance:rulePatch(brief)},game,previousTrial);
+    const {steps,error}=compileDesign(agent,{forge_resonance:branchPatch(brief)},game,previousTrial);
     return {steps:steps || [{text:brief,status:'blocked',detail:error}],game,fallback};
   }
   if (game && !first.problem && ['tweak_params','apply_style_theme'].includes(first.name)) {
@@ -297,9 +302,10 @@ function snapshot(plan) {
 // The model and local commands can both offer an editable draft. A study
 // never replaces unfinished work or gives a model permission to run a plan.
 export async function proposeStudy(agent,{sessionId,emit,signal},result) {
-  const {opening,branch,motion,roomDraft,sprint,boardDraft,landing,gameId,sourceVersion}=result;
+  const {opening,branch,campaign,motion,roomDraft,sprint,boardDraft,gameId,sourceVersion}=result;
+  const landing=result.landing ?? branch?.repairs?.[0];
   const fresh=sprint?.fresh || boardDraft?.fresh;
-  if (signal?.aborted || (!opening?.choice && !branch && !motion && !roomDraft && !sprint && !boardDraft && !landing)) return {};
+  if (signal?.aborted || (!opening?.choice && !campaign && !branch && !motion && !roomDraft && !sprint && !boardDraft && !landing)) return {};
   const active=agent.memory.getPlan(sessionId);
   if (active && !['completed','cancelled'].includes(active.status)) return {error:'请先试玩或取消当前计划。'};
   const game=fresh ? null : await agent.gameService.getById(gameId);
@@ -309,7 +315,7 @@ export async function proposeStudy(agent,{sessionId,emit,signal},result) {
     return {error:'录制已更新，请重新查看回放。'};
   }
   const layout=sprint ? {design_sprint:{track:sprint.track}} : boardDraft && {design_board:{board:boardDraft.board}};
-  const design=landing ? {play_test:{duration:10,seed:42}} : layout ? {...layout,...(motion && {animate_companion:{spec:motion}}),play_test:{duration:15,seed:42}} :
+  const design=(campaign || landing) ? {play_test:{duration:10,seed:42}} : layout ? {...layout,...(motion && {animate_companion:{spec:motion}}),play_test:{duration:15,seed:42}} :
     roomDraft ? {design_rooms:roomDraft,...(motion && {animate_companion:{spec:motion}}),play_test:{duration:8,seed:42}} :
     motion ? {animate_companion:{spec:motion},play_test:{duration:8,seed:42}} :
     branch ? {forge_resonance:branch.rule,play_test:{seed:branch.simulation.seed,duration:15}} :
@@ -317,8 +323,21 @@ export async function proposeStudy(agent,{sessionId,emit,signal},result) {
   const {steps,error}=compileDesign(agent,design,game);
   if (error) return {error};
   const plan={id:randomUUID(),revision:randomUUID(),status:'ready',steps,...(branch ? {branch} : opening ? {opening} : {})};
+  if(campaign) {
+    const rules=campaign.scenes.map(s=>s.choices[s.selected].rule);
+    const action={name:'direct_campaign',params:{rules,...(campaign.repairs && {repairs:campaign.repairs})}};
+    const {problem}=designAction(agent,action,0);
+    if(problem) return {error:problem};
+    steps.unshift({text:toolLabel(action.name),status:'pending',action});
+    plan.campaign=campaign;
+  }
   if (landing) {
-    const action={name:'design_landing',params:landingParams(landing)};
+    const params=landingParams(landing);
+    if(branch) {
+      params.rule=branch.rule;
+      if(branch.repairs.length>1) params.more=branch.repairs.slice(1).map(landingParams);
+    }
+    const action={name:'design_landing',params};
     const {problem}=designAction(agent,action,0);
     if(problem) return {error:problem};
     steps.unshift({text:toolLabel(action.name),status:'pending',action});
@@ -364,7 +383,7 @@ export async function runCreationPlan(agent, request) {
   }
   const landing=landingBrief(prompt);
   const named=commands.get(prompt) || (landing && 'landing') || (board && 'board') || (sprint && 'sprint') || (rooms && 'rooms') || (motion && 'motion');
-  const fromReplay=(named==='landing' || named==='recordedOpening' || named==='branch' || board?.fromReplay || sprint?.fromReplay) && typeof patch?.replayId==='string';
+  const fromReplay=(named==='campaign' || named==='landing' || named==='recordedOpening' || named==='branch' || board?.fromReplay || sprint?.fromReplay) && typeof patch?.replayId==='string';
   // The board editor can send an unsaved layout for a read-only trial.
   // It supplies no project identity, scores or execution flags.
   const fromBoard=rooms?.fields?.tunePatrols && !request.planId && patch?.patrolStudy;
@@ -384,7 +403,7 @@ export async function runCreationPlan(agent, request) {
   if ((command==='patch' && !request.planId) || (request.planId && (!command || request.planId !== plan?.revision))) {
     return finish('旧计划已失效，请核对最新进度。');
   }
-  if (command==='landing' || command==='board' || command==='sprint' || command==='rooms' || command==='motion' || command==='opening' || command==='recordedOpening' || command==='branch') {
+  if (command==='campaign' || command==='landing' || command==='board' || command==='sprint' || command==='rooms' || command==='motion' || command==='opening' || command==='recordedOpening' || command==='branch') {
     if (plan && !['completed','cancelled'].includes(plan.status)) return finish('请先试玩或取消当前计划。');
     plan=null;
     if (combinedMotion?.duration!=null && (combinedMotion.duration<12 || combinedMotion.duration>150)) {
@@ -428,7 +447,9 @@ export async function runCreationPlan(agent, request) {
         Object.assign(landing,landingParams(choice));
       } else if (patch.pace!==undefined) layout.pace=patch.pace;
     }
-    const result=command==='landing'
+    const result=command==='campaign'
+      ? await turn.call('direct_campaign',{gameId:focusGameId,fromReplay:recordedCampaign.includes(prompt)})
+      : command==='landing'
       ? await turn.call('design_landing',{gameId:focusGameId,...landing})
       : command==='board'
       ? await turn.call('design_board',board.fresh ? board : {gameId:focusGameId,...board})
@@ -439,7 +460,7 @@ export async function runCreationPlan(agent, request) {
       : command==='motion'
       ? await turn.call('animate_companion',{gameId:focusGameId,...motion})
       : command==='branch'
-      ? await turn.call('study_branch',{gameId:focusGameId,option:patch?.option ?? 1})
+      ? await turn.call('study_branch',{gameId:focusGameId,...(combineCommands.has(prompt)?{combine:true}:{option:patch?.option ?? 1})})
       : await turn.call('study_opening',{gameId:focusGameId,requireReplay:command==='recordedOpening',
       seed:command==='recordedOpening' ? 42 : turn.previousTrial?.seed ?? 42});
     if (signal?.aborted) return finish('已停止。');
@@ -495,6 +516,27 @@ export async function runCreationPlan(agent, request) {
       return finish('已取消剩余步骤。已完成的修改保留。');
     }
     if (plan.steps.some(s=>s.status==='running')) return finish('上次运行中断，无法确认该步是否已写入。请核对作品，取消计划后重新安排剩余步骤。');
+    if(plan.campaign && (command==='patch' || command==='edit')) {
+      const {scenes}=plan.campaign;
+      const choices=patch?.choices;
+      const effects=patch?.effects ?? scenes.map(s=>s.effect ?? {});
+      if(!canRehearse(plan) || !Array.isArray(choices) || choices.length!==scenes.length ||
+          !Array.isArray(effects) || effects.length!==scenes.length ||
+          !scenes.every((s,i)=>Number.isInteger(choices[i]) && s.choices[choices[i]] && !fieldError(sceneEffectSchema,effects[i]))) {
+        return finish('请在战役计划里选择已验证的方案。');
+      }
+      if(focusGameId && plan.gameId!==focusGameId) return finish('请切回计划作品。');
+      const source=await agent.gameService.getById(plan.gameId);
+      if(!source || (source.updatedAt ?? null)!==plan.version) {
+        plan.status='stale';
+        checkpoint();
+        return finish('作品已更新，请重新编排战役。');
+      }
+      scenes.forEach((s,i)=>{s.selected=choices[i];s.effect=effects[i];});
+      plan.steps[0].action.params.rules=scenes.map(s=>({...s.choices[s.selected].rule,...s.effect}));
+      checkpoint();
+      return finish('已切换场景方案，原作保持不变。');
+    }
     if (plan.landing && (command==='patch' || command==='edit')) {
       return finish('落点方案已锁定。如需调整，请取消计划并重新选择。');
     }
@@ -591,6 +633,14 @@ export async function runCreationPlan(agent, request) {
     const target = plan.gameId || focusGameId;
     const game = target && await agent.gameService?.getById(target);
     if (!game) return finish('请选中要执行计划的作品。');
+    if(plan.campaign && first.name==='direct_campaign') {
+      if((game.updatedAt ?? null)!==plan.version) {
+        plan.status='stale';
+        checkpoint();
+        return finish('作品已更新，请重新编排战役。');
+      }
+      if(command==='refresh') return finish(progress(plan));
+    }
     if (plan.landing && first.name==='design_landing' && (game.updatedAt ?? null)!==plan.version) {
       plan.status='stale';
       checkpoint();
@@ -663,7 +713,7 @@ export async function runCreationPlan(agent, request) {
     }
     // A read that overlaps another edit must never adopt that edit's version.
     if (name === 'run_game') plan.version = result.version ?? null;
-    else if (create || name==='design_landing' || name==='forge_resonance' || name==='design_board' || name==='design_sprint' || (MODIFYING_TOOLS.has(name) && !result.readOnly)) {
+    else if (create || name==='direct_campaign' || name==='design_landing' || name==='forge_resonance' || name==='design_board' || name==='design_sprint' || (MODIFYING_TOOLS.has(name) && !result.readOnly)) {
       const current = result.game || (create && await agent.gameService?.getById(result.gameId));
       if (!current?.id) { step.status = 'running'; break; }
       bind(plan,current);

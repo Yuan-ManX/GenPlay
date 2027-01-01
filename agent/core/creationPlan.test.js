@@ -1323,3 +1323,192 @@ test('a second-stage lift rehearsal survives restart and saves only its timing',
   assert.deepEqual(s.games.get(saved.currentGameId).config,expected);
   assert.deepEqual(s.games.get('one'),original);
 });
+
+test('the agent combines three recorded repairs with one rule and creates exactly one game after restart',async t=>{
+  const s=studio(t,true),game=s.games.get('one');
+  Object.assign(game,{genre:'platformer',config:structuredClone(getTemplate('platformer').config)});
+  game.meta={story:{chapter:2}};
+  game.assets=[{id:'flag',name:'Sunrise'}];
+  game.shareCode='shared';
+  const original=structuredClone(game);
+  const tape=(n,taps,off=n,on=n)=>Array.from({length:n},(_,i)=>
+    (i>=off && i<on ? 0 : 2)+(taps.includes(i)?4:0));
+  const previous=[
+    {seed:42,practice:{stage:2},tape:tape(132,[53])},
+    {seed:43,practice:{stage:3},tape:tape(234,[63,155,184],110,143)},
+  ];
+  const recording={updatedAt:game.updatedAt,previous,tape:tape(455,[50,76,124,150,209,235,286,312],359,361)};
+  const result=await s.agent.runEditorTool('compare_feel',{gameId:'one',seed:44,recording},'s');
+  assert.ok(result.ok,result.error);
+  assert.equal(result.combination.saved,3);
+  assert.deepEqual(result.combination.branch.trials.map(t=>t.falls),[[1,0,0],[1,0,0],[1,0,0]]);
+  s.agent.memory.save();
+  const {send,service}=s.restart();
+  const draft=await send('合并实玩改动',target);
+  assert.ok(draft.creationPlan,draft.reply);
+  const {revision:planId,branch,steps}=draft.creationPlan;
+  assert.deepEqual(steps.map(s=>s.action.name),['design_landing','play_test']);
+  assert.equal(branch.repairs.length,3);
+  assert.equal(JSON.stringify(branch).includes('"tape"'),false);
+  const preview=await service.rehearse({sessionId:'s',planId});
+  assert.ok(preview.ok,preview.error);
+  const {landings}=preview.game.config.platform;
+  assert.equal(landings['2.1'].lift,-12);
+  assert.equal(landings['3.1'].crumble,56);
+  assert.equal(landings[4].spring,126);
+  assert.equal(preview.landingProof.stages.length,3);
+  assert.deepEqual(preview.game.config.resonance,branch.rule);
+  assert.deepEqual(s.writes,[]);
+  const saved=await send('执行计划',{planId});
+  assert.equal(saved.creationPlan.status,'completed',saved.reply);
+  const copy=s.games.get(saved.currentGameId);
+  assert.deepEqual(copy.config,preview.game.config);
+  assert.deepEqual(copy.assets,original.assets);
+  assert.deepEqual(copy.meta.story,original.meta.story);
+  assert.equal(copy.shareCode,undefined);
+  assert.deepEqual(s.games.get('one'),original);
+  assert.deepEqual(s.writes,['create']);
+});
+
+test('the reviewed boss rule is isolated from its wave and preserves the campaign default',async t=>{
+  const {agent,games,writes,send,service}=studio(t);
+  const game=games.get('one');
+  const fallback={chain:['kill'],span:3,gift:'bonus',returnGift:'repair',color:'jade',
+    motion:'wave',cue:'onButton',actorDelay:7,returnChain:['kill','kill']};
+  game.config.resonance=fallback;
+  const tape=Array(580).fill(0);
+  tape[0]=16;
+  const recording={updatedAt:game.updatedAt,tape,practice:{stage:2,kit:[0],boss:true}};
+  const record=extra=>agent.runEditorTool('compare_feel',{gameId:'one',seed:42,recording:{...recording,...extra}},'s');
+  const result=await record({});
+  const {rule}=result.branches[0];
+  assert.equal(rule.scope,'2.boss');
+  assert.equal(rule.gift,'passage');
+  const wrong=await record({rule:{...rule,scope:'2.wave'},replayId:result.replayId});
+  assert.equal(wrong.ok,false);
+  const custom={...rule,fxDelay:7,cameraDelay:8};
+  const verified=await record({rule:custom,replayId:result.replayId});
+  assert.ok(verified.ok,verified.error);
+  const draft=await send('从实玩生成分支',{...target,planEdit:{option:1,replayId:verified.replayId}});
+  assert.ok(draft.creationPlan,draft.reply);
+  const planId=draft.creationPlan.revision;
+  const preview=await service.rehearse({sessionId:'s',planId});
+  assert.ok(preview.ok,preview.error);
+  assert.deepEqual(preview.game.config.stageRules,{'2.boss':custom});
+  assert.deepEqual(preview.game.config.resonance,fallback);
+  assert.equal(preview.before.config.stageRules,undefined);
+  assert.deepEqual(writes,[]);
+  const saved=await send('执行计划',{planId});
+  assert.deepEqual(games.get(saved.currentGameId).config,preview.game.config);
+  assert.equal(game.config.stageRules,undefined);
+  assert.deepEqual(writes,['create']);
+});
+
+test('director keeps authored rules, changes a single boss, resumes the selection and saves one campaign',async t=>{
+  const s=studio(t,true);
+  const source=s.games.get('one');
+  const rule={chain:['pulse'],span:2,gift:'guard',returnGift:'charge',motion:'wave',color:'ice',cue:'onPickup'};
+  Object.assign(source.config,{resonance:rule,stageRules:{'1':{...rule,scope:'1'}}});
+  const original=structuredClone(source);
+  const start=await s.send('Campaign director',target);
+  assert.ok(start.creationPlan,start.reply);
+  const {campaign,steps,revision}=start.creationPlan;
+  assert.deepEqual(campaign.preserved,['1.wave','1.boss']);
+  assert.equal(campaign.recorded,false);
+  assert.deepEqual(steps.map(s=>s.action.name),['direct_campaign','play_test']);
+  assert.deepEqual(campaign.scenes.map(s=>s.scope),['2.wave','2.boss','3.wave','3.boss']);
+  const choices=[0,1,0,0];
+  const effects=[{},{cameraDelay:10,fxDelay:14,cueDelay:17,color:'jade'},{},{}];
+  const edited=await s.send('更新战役计划',{...target,planId:revision,planEdit:{choices,effects}});
+  assert.notEqual(edited.creationPlan.revision,revision);
+  s.agent.memory.save();
+  const {send,service}=s.restart();
+  const planId=edited.creationPlan.revision;
+  const preview=await service.rehearse({sessionId:'s',planId});
+  assert.ok(preview.ok,preview.error);
+  assert.equal(preview.game.id,undefined);
+  assert.deepEqual(preview.game.config.resonance,rule);
+  assert.deepEqual(preview.game.config.stageRules['1'],source.config.stageRules['1']);
+  campaign.scenes.forEach(({scope,choices:options},i)=>{
+    assert.deepEqual(preview.game.config.stageRules[scope],{...options[choices[i]].rule,...effects[i]});
+  });
+  assert.deepEqual(s.writes,[]);
+  const saved=await send('执行计划',{planId});
+  assert.equal(saved.creationPlan.status,'completed',saved.reply);
+  assert.deepEqual(s.games.get(saved.currentGameId).config,preview.game.config);
+  assert.deepEqual(source,original);
+  assert.deepEqual(s.writes,['create']);
+});
+
+test('the director combines scene-local recorded rules and recovered landings in the same three-stage route',async t=>{
+  const s=studio(t,true),game=s.games.get('one');
+  Object.assign(game,{genre:'platformer',config:structuredClone(getTemplate('platformer').config)});
+  const tape=(n,taps,off=n,on=n)=>Array.from({length:n},(_,i)=>
+    (i>=off && i<on ? 0 : 2)+(taps.includes(i)?4:0));
+  const previous=[
+    {seed:42,practice:{stage:2},tape:tape(132,[53])},
+    {seed:43,practice:{stage:3},tape:tape(234,[63,155,184],110,143)},
+  ];
+  const recording={updatedAt:game.updatedAt,previous,tape:tape(455,[50,76,124,150,209,235,286,312],359,361)};
+  const result=await s.agent.runEditorTool('compare_feel',{gameId:'one',seed:44,recording},'s');
+  assert.ok(result.campaign,result.error);
+  assert.ok(result.campaign.recorded);
+  assert.equal(result.campaign.repairs?.length,3);
+  s.agent.memory.save();
+  const {send,service}=s.restart();
+  const plan=await send('从实玩编排战役',{...target,planEdit:{replayId:result.replayId}});
+  assert.ok(plan.creationPlan,plan.reply);
+  const {revision:planId,campaign}=plan.creationPlan;
+  assert.equal(JSON.stringify(campaign).includes('"tape"'),false);
+  assert.equal(campaign.scenes.length,3);
+  for(const scene of campaign.scenes) for(const row of scene.choices) {
+    assert.deepEqual(row.runs[row.highlight].falls,[1,0,0]);
+    assert.equal(row.runs[row.highlight].pilot,undefined);
+    assert.ok(row.runs[row.highlight].first && row.runs[row.highlight].returnFirst);
+  }
+  const preview=await service.rehearse({sessionId:'s',planId});
+  assert.ok(preview.ok,preview.error);
+  const {stageRules,platform}=preview.game.config;
+  assert.equal(platform.landings['2.1'].lift,-12);
+  assert.equal(platform.landings['3.1'].crumble,56);
+  assert.equal(platform.landings[4].spring,126);
+  assert.deepEqual(Object.keys(stageRules),['1','2','3']);
+  assert.deepEqual(s.writes,[]);
+  const saved=await send('执行计划',{planId});
+  assert.equal(saved.creationPlan.status,'completed',saved.reply);
+  assert.deepEqual(s.games.get(saved.currentGameId).config,preview.game.config);
+  assert.deepEqual(s.writes,['create']);
+});
+
+test('a campaign study is tied to the original revision, even after refresh',async t=>{
+  const {send,db,games,writes}=studio(t);
+  Object.assign(games.get('one'),{genre:'adventure',config:getTemplate('adventure').config});
+  const plan=await send('战役导演',target);
+  assert.equal(plan.creationPlan.campaign.scenes.length,4);
+  await db.update('one',{name:'New map'});
+  for(const message of ['执行计划','更新计划版本','执行计划']) {
+    assert.equal((await send(message,target)).creationPlan.status,'stale');
+  }
+  assert.deepEqual(writes,['one']);
+});
+
+test('online campaign requests review the unchanged source without speculative edits',async t=>{
+  const s=studio(t);
+  s.agent.provider.apiKey='stub';
+  let calls=0;
+  s.agent.provider.planTurn=async (messages,tools)=>{
+    if(++calls===1) return {fullText:'',calls:[
+      {id:'before',name:'tweak_params',args:{speed:7}},
+      {id:'direct',name:'direct_campaign',args:{seed:42}},
+      {id:'after',name:'forge_resonance',args:{chain:['kill']}},
+    ]};
+    assert.deepEqual(tools,[]);
+    const report=JSON.parse(messages.at(-1).content);
+    assert.ok(report.campaign.every(row=>!row.recorded && row.matched && row.total===3));
+    return {fullText:'Review each scene.',calls:[]};
+  };
+  const result=await s.send('Study all scenes in the current campaign',target);
+  assert.equal(result.creationPlan.campaign.scenes.length,6);
+  assert.deepEqual(result.toolTrace,[{tool:'direct_campaign',ok:true}]);
+  assert.deepEqual(s.writes,[]);
+});
