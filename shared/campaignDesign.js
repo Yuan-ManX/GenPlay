@@ -16,6 +16,20 @@ export const resonanceSchema = {
   },
 };
 
+export const branchSchema = {...resonanceSchema,properties:{
+  ...resonanceSchema.properties,
+  scope:{type:'string',enum:['1','2','3','4','1.wave','1.boss','2.wave','2.boss','3.wave','3.boss'],
+    description:'Optional stage or room number. Shooter also supports wave-only and boss-only, e.g. 2.boss. Omit to edit the campaign default.'},
+}};
+
+// Scene edits in a measured plan change only presentation. Rewards and
+// timing windows must come from the agent's checked candidates.
+export const sceneEffectSchema={
+  type:'object',additionalProperties:false,
+  properties:Object.fromEntries(['motion','color','cue','actorDelay','cameraDelay','fxDelay','cueDelay']
+    .map(key=>[key,resonanceSchema.properties[key]])),
+};
+
 const aliases = {
   击破:'kill',击毁:'kill',擦弹:'graze',脉冲:'pulse',补给:'supply',
   起跳:'jump',跳跃:'jump',宝石:'gem',踩怪:'stomp',旗点:'flag',
@@ -69,11 +83,28 @@ export function creationRule(genre,brief='',explicit) {
   return {...resonanceSeed(genre),...patch};
 }
 
+// Scope is a branch instruction. A stage mentioned in a new-game brief
+// must not silently narrow that game's default rule.
+export function branchPatch(brief='') {
+  const text=brief.toLowerCase().replace(/「[^」]*」|《[^》]*》|"[^"]*"|game\s*#[\w-]+/g,' ');
+  const patch=rulePatch(brief);
+  const zh=text.match(/第\s*([一二三四两\d]+)\s*(关|间|个?房间|波|星域)/);
+  const en=text.match(/\b(stage|room|sector|wave|boss)\s*#?(\d+)\b/);
+  if(!zh && !en) return patch;
+  const n=zh?.[1] || en[2];
+  const stage=({一:1,二:2,两:2,三:3,四:4})[n] || Number(n);
+  const phase=/首领|头目|母舰|\bboss\b/.test(text) ? '.boss' : zh?.[2]==='波' || en?.[1]==='wave' ? '.wave' : '';
+  return {...patch,scope:String(stage)+phase};
+}
+
 export function branchRule(game,patch) {
-  const current=game.config?.resonance;
+  // A full replay rule is a snapshot. Do not inherit untested delays or a
+  // different return chain when the parent game already has an authored rule.
+  if(validResonance(game.genre,patch) && patch.returnChain) return {...patch};
+  const current=game.config?.stageRules?.[patch.scope] ?? game.config?.resonance;
   const base=validResonance(game.genre,current) ? current : resonanceSeed(game.genre);
   if(base!==current && !patch.chain) return;
-  return Object.fromEntries(Object.keys(resonanceSchema.properties)
+  return Object.fromEntries(Object.keys(branchSchema.properties)
     .filter(k=>patch[k]!==undefined || base[k]!==undefined).map(k=>[k,patch[k]??base[k]]));
 }
 
