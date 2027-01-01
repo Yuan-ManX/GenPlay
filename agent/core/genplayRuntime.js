@@ -20,10 +20,11 @@ const workflow = [
   'For next-run advice use compare_feel mode guide. Preserve the reported round, frame, action and outcome. A simulated move on the original is separate from results on the two variants. Never invent a move or choose a winner when the report has none.',
   'To turn recorded runs into 回声航路 use compare_feel mode echo. Open the existing score for a playable preview. Let the creator save from there. If no recording is available, explain how to record one.',
   'For edits, inspect the focused game as needed. Ask when the target is ambiguous. Never invent IDs.',
-  'When asked to evolve a rule from recorded play use study_branch. The first visit uses chain, already lit stages use returnChain. Only trials describe recorded inputs replayed in a new branch. A return is a rehearsal, never evidence of a human visit. Distinguish separate simulation results. Show a draft for confirmation.',
+  'When asked to evolve a rule from recorded play use study_branch. Use combine=true only when the current replay has a verified combination and the creator wants landing fixes together with the rule. Preserve a requested wave, boss or room scope. The first visit uses chain, already lit stages use returnChain. Only trials describe recorded inputs replayed in a new branch. A return is a rehearsal, never evidence of a human visit. Distinguish separate simulation results. Show a draft for confirmation.',
   'If a draft returns correctable, retry that same tool once with corrected fields. Keep the original game and intent.',
   'For 3D Phase Ruins use design_rooms with view.sky dusk, tide or frost. A view alone edits the current map. For guard balancing use tunePatrols on the current map. Report only measured changes and the prior failure frame.',
   'With fromReplay, choose pace shorter or longer only when requested and listed for the current recording. meanFrames is the mean full automated run length at 60 fps. It does not measure player time or difficulty.',
+  'Use direct_campaign when asked to arrange multiple scenes of an existing campaign. Use fromReplay only for recorded scenes. Simulated scouting is not player evidence. Preserve authored scenes and offer the plan before saving.',
   'Use design_landing only for verified stage and island combinations. Match mechanic (lift phase, crumble hold, spring strength, or width) and value when specified. An extra checkpoint must be explicitly requested. If no match, ask to record the missed jump.',
   'Use design_board for snake or breakout layouts, gate crossings and chain reactions. Use fromReplay for measured changes. Report actual recorded outcomes separately from successful automatic routes. Wait for review.',
   'Use design_sprint for a three-stage racing course. Use fresh for new works and fromReplay only on measured races. Distinguish a recorded input window from the three independent full-course trials. Never claim a player finished if only a trial passed.',
@@ -62,6 +63,7 @@ function observation(result) {
     sprint:result.sprint && {trials:result.sprint.trials,perfect:result.sprint.proof?.perfect,
       pace:result.sprint.pace,meanFrames:result.sprint.meanFrames,candidates:result.sprint.count,changedRows:result.sprint.changedRows,beat:result.sprint.track.beat},
     companion:result.companion, motion:result.motion && {palette:result.motion.palette,states:Object.keys(result.motion.clips)},
+    campaign:result.campaign?.scenes.map(({scope,choices})=>({scope,matched:choices[0].matched,total:choices[0].total,recorded:result.campaign.recorded})),
     branch:result.branch, opening:result.opening, issues, diagnostics, score, duration, seed:result.seed, frames, firstScoreFrame:result.firstScoreFrame, hint, outcome: result.outcome, shareLink, diffs, suggestions,
     description, concepts, sections, config: game?.config, verification,
   };
@@ -251,8 +253,15 @@ export async function runOnlineTurn(agent, request) {
       scope.include('design_sprint');
       messages[0].content+='\n[Available design_sprint options with fromReplay] '+JSON.stringify(paceSummary(group.sprint));
     }
-    if (group?.branches?.length) {
-      const options=group.branches.map(({rule},i)=>({option:i+1,chain:rule.chain,returnChain:rule.returnChain,
+    if(group?.campaign) {
+      scope.include('direct_campaign');
+      messages[0].content+='\n[Verified direct_campaign fromReplay] '+group.campaign.scenes.map(s=>s.scope).join(', ');
+    }
+    if(group?.branches?.length) {
+      scope.include('study_branch');
+      if(group.combination) messages[0].content+='\n[Verified study_branch combine=true] '+
+        JSON.stringify({saved:group.combination.saved,edits:group.combination.repairIds.length});
+      const options=group.branches.map(({rule,repairs},i)=>({option:i+1,scope:rule.scope,repairs:repairs?.length,chain:rule.chain,returnChain:rule.returnChain,
         gift:rule.gift,returnGift:rule.returnGift}));
       messages[0].content+='\n[Available study_branch options for current game] '+JSON.stringify(options);
     }
@@ -289,7 +298,7 @@ export async function runOnlineTurn(agent, request) {
         // batches a speculative edit *before* the study.
         const review=calls.findIndex(c=>requiresReview(c.name));
         if (review>=0) {
-          const creation=!['study_branch','design_landing','design_sprint','design_board'].includes(calls[review].name) && calls.slice(0,review).find(c=>newWork.has(c.name));
+          const creation=!['direct_campaign','study_branch','design_landing','design_sprint','design_board'].includes(calls[review].name) && calls.slice(0,review).find(c=>newWork.has(c.name));
           // A new work must exist before a study can bind to it.
           calls=creation ? [creation,calls[review]] : [calls[review]];
         }

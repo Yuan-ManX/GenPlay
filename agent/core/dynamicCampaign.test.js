@@ -126,3 +126,36 @@ test('actor and camera timing changes neither collisions nor scores, and scene t
     }
   }
 });
+
+test('the untouched rule cannot provide evidence for a different room or phase',()=>{
+  const genre='adventure';
+  const base={...resonanceSeed(genre),chain:['dash'],returnChain:['dash']};
+  const config={...getTemplate(genre).config,resonance:base};
+  const rounds=prepareRounds(genre,config,[{seed:42,practice:{stage:3},tape:[24,...Array(40).fill(8)]}]);
+  const wrong=testBranch(genre,config,rounds,{...base,gift:'passage',scope:'2'});
+  assert.equal(wrong.valid,false);
+  assert.equal(wrong.trials[0].first,null);
+  assert.equal(wrong.trials[0].returnFirst,null);
+  const damaged=testBranch(genre,config,rounds,{...base,gift:'passage',scope:'3'});
+  assert.equal(damaged.trials[0].first,1);
+  assert.equal(damaged.trials[0].worse,true);
+  assert.equal(damaged.valid,false);
+  const safe=prepareRounds(genre,config,[{seed:42,practice:{stage:3},tape:[24,8]}]);
+  const right=testBranch(genre,config,safe,{...base,gift:'passage',scope:'3'});
+  assert.equal(right.valid,true);
+  assert.deepEqual(right.trials[0].paths,[3]);
+});
+
+test('a combined plan must preserve every repaired landing with the final lift phase',()=>{
+  const config=getTemplate('platformer').config;
+  const {landings}=studyLandings({config,recordings});
+  const edits=['lift','spring','crumble'].map(kind=>landings.find(r=>r.mechanic===kind));
+  const rounds=prepareRounds('platformer',config,recordings);
+  const rule={...resonanceSeed('platformer'),chain:['jump'],returnChain:['jump'],gift:'guard',returnGift:'guard'};
+  const chosen=testBranch('platformer',config,rounds,rule,edits);
+  assert.equal(chosen.valid,true);
+  const conflicting={...edits[0],value:60};
+  const result=testBranch('platformer',config,rounds,rule,[conflicting,edits[1],edits[2]]);
+  assert.equal(result.valid,false);
+  assert.equal(result.repairs,null);
+});

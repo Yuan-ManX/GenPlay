@@ -1,12 +1,12 @@
 import { boardProblem } from '../../web/src/gameplay/board.js';
 import { validSprint } from '../../web/src/gameplay/sprint.js';
 import { extraTuning, openingProfiles } from '../../shared/opening.js';
-import { branchRule, creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
+import { branchPatch, branchRule, creationRule, rulePatch, ruleProblem } from '../../shared/campaignDesign.js';
 import { scoreProblem } from '../../shared/weaveScore.js';
 import { companionGenres, isCompanion } from '../../web/src/gameplay/companion.js';
 import { arrangeRooms, roomSetProblem, roomDraft } from '../../shared/phaseRooms.js';
 import { composeMotion } from '../../shared/companion.js';
-import { briefSchema, designActions, designSchema, landingAction } from '../../shared/design.js';
+import { briefSchema, designActions, designSchema, campaignAction, landingAction } from '../../shared/design.js';
 import { toolLabel } from '../../shared/genplay.js';
 import { getTemplate } from '../templates/gameTemplates.js';
 import { fieldError } from './actionContract.js';
@@ -20,10 +20,11 @@ export function designAction(agent, action, index) {
   const board=name==='design_board',standalone=sprint || board;
   const create = name === 'create_game' || name === 'weave_world' || (standalone && action.fresh===true);
   const fork = name==='forge_resonance';
+  const director=name==='direct_campaign';
   const landing=name==='design_landing';
-  const contract=landing ? landingAction : Object.hasOwn(designActions,name) && designActions[name];
+  const contract=director ? campaignAction : landing ? landingAction : Object.hasOwn(designActions,name) && designActions[name];
   const tool = contract && agent.tools.get(name);
-  const problem = !tool || ((create || fork || standalone || landing) && index !== 0) ? '此步骤不可用。'
+  const problem = !tool || ((create || fork || standalone || landing || director) && index !== 0) ? '此步骤不可用。'
     : fieldError(contract,params)
       || fieldError(tool.parameters,create ? params : {...params,gameId:'selected'})
       || (name==='create_game' && params.resonance && ruleProblem(params.genre,params.resonance))
@@ -111,6 +112,10 @@ export async function draftDesign(agent,{brief,game,previousTrial,signal,genre,t
   let steps, attempts = 0;
   const tool = {...schema,label:'创作计划',async execute(_id,proposal) {
     if (fork && !proposal.forge_resonance) return {content:[{type:'text',text:'Use forge_resonance.'}],isError:true};
+    if(proposal.forge_resonance) {
+      const {scope}=branchPatch(brief);
+      if(scope) proposal.forge_resonance.scope=scope;
+    }
     if ((world && !proposal.weave_world) || (genre && !proposal.create_game)) {
       return {content:[{type:'text',text:world ? 'Use weave_world.' : 'Use create_game.'}],isError:true};
     }

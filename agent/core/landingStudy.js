@@ -1,83 +1,7 @@
 import { islandKey, landingConfig } from '../../shared/landing.js';
 import { createLane } from '../../web/src/gameplay/trials.js';
-import { actionsFor, decodeInput } from '../../web/src/gameplay/evolution.js';
+import { traceLanding, compareLanding } from '../../shared/landingReplay.js';
 import { proveLandings } from '../../web/src/gameplay/landingPilot.js';
-
-const keys=actionsFor('platformer');
-
-// Separate the launch island, the intended landing and the cause of failure.
-// A late jump or a spring can still rescue an apparent miss before a fall.
-function trace(config,{seed,tape,practice}) {
-  const lane=createLane('platformer',{config,practice},seed);
-  const s=lane.state,p=s.player;
-  const misses=[],landed=[],losses=[];
-  let flight;
-  for(let i=0;i<tape.length && !s.over;i++) {
-    const from=p.ground,feet=p.y+p.h,stage=s.level,falls=s.falls,bounce=s.bounce;
-    const frame=i+1;
-    lane.step(decodeInput(keys,tape[i]));
-    if(s.falls!==falls) {
-      losses.push(frame);
-      if(flight) misses.push({...flight,fall:frame});
-      flight=null;
-      continue;
-    }
-    if(stage!==s.level) { flight=null; continue; }
-    const spring=s.bounce!==bounce;
-    const ground=spring?s.bounce.platform:p.ground;
-    if(ground>=0) {
-      if(from!==ground) {
-        const t=s.platforms[ground];
-        landed.push({stage,platform:ground,frame,margin:Math.floor(Math.min(p.x+p.w-t.x,t.x+t.w-p.x))});
-      }
-      flight=null;
-    }
-    if(spring) {
-      flight={stage,from:ground,target:ground+1,takeoff:frame,source:'spring'};
-      continue;
-    }
-    if(ground>=0) continue;
-    if(from>=0 && from<s.platforms.length-1) {
-      const tile=s.platforms[from];
-      const collapsed=tile.kind==='crumble' && tile.crack===tile.hold && p.x<tile.x+tile.w && p.x+p.w>tile.x;
-      flight={stage,from,target:from+1,takeoff:frame,source:collapsed?'crumble':tile.kind==='lift'?'lift':'jump'};
-    }
-    if(!flight) continue;
-    const tile=s.platforms[flight.target];
-    if(p.vy<0) delete flight.edge;
-    const short=tile.x-p.x-p.w;
-    if(feet<=tile.y+1 && p.y+p.h>=tile.y && p.vy>=0 && short>=0 &&
-      tile.crack<(tile.hold || 32) && p.x>s.platforms[flight.from].x+s.platforms[flight.from].w-1) {
-      flight.edge={frame,short:Math.ceil(short)};
-    }
-  }
-  return {misses,landed,losses,inAir:!!flight,score:s.score,hp:p.hp,level:s.level,checkpoint:s.checkpoint,won:!!s.won};
-}
-
-function compare(a,b,edit) {
-  if(b.hp<a.hp || b.score<a.score || b.level<a.level || (a.won && !b.won) ||
-    (b.level===a.level && b.checkpoint<a.checkpoint) ||
-    b.losses.some((frame,i)=>a.losses[i]==null || frame<a.losses[i]) ||
-    a.landed.some(hit=>!b.landed.some(t=>t.stage===hit.stage && t.platform===hit.platform))) return null;
-  const {stage,platform,mechanic}=edit;
-  const summary=r=>({falls:r.losses.length,hp:r.hp,score:r.score});
-  const result={before:summary(a),after:summary(b),rescued:false};
-  if(b.losses.length>=a.losses.length) return result;
-  for(const miss of a.misses) {
-    if(miss.stage!==stage) continue;
-    const incoming=platform===miss.target;
-    if(mechanic==='width' ? !incoming || !miss.edge :
-      !(incoming && mechanic==='lift') && (miss.from!==platform || miss.source!==mechanic)) continue;
-    // Extra survival time on a crumbling platform is not a recovery. The
-    // player must actually reach the next island within the recorded window.
-    const hit=b.landed.find(t=>t.stage===stage && t.platform===miss.target &&
-      (mechanic==='width' ? t.frame===miss.edge.frame : t.frame>miss.takeoff && t.frame<=miss.fall+90));
-    if(!hit || hit.margin<1 || b.losses.some(f=>f>=miss.takeoff && f<=hit.frame)) continue;
-    return {...result,rescued:true,event:miss.source,frame:hit.frame,margin:hit.margin,takeoff:miss.takeoff,fall:miss.fall,
-      ...(miss.edge && {short:miss.edge.short})};
-  }
-  return result;
-}
 
 const timings={
   lift:{field:'phase',values:[-12,12,-24,24,-40,40,-60,60,0]},
@@ -124,7 +48,7 @@ function candidates(config,misses) {
 }
 
 export function studyLandings({config,recordings},progress) {
-  const original=recordings.map(record=>trace(config,record));
+  const original=recordings.map(record=>traceLanding(config,record));
   const misses=original.flatMap(run=>run.misses);
   if(!misses.length) return {landings:[],landingIssue:original.some(r=>r.inAir)
     ? '请录到落地或掉落后再试。' : '本组没有可修复的跳跃。请录下起跳到掉落的过程。'};
@@ -133,7 +57,7 @@ export function studyLandings({config,recordings},progress) {
   const variants=[];
   for(const edit of edits) {
     const next=landingConfig(config,edit);
-    const trials=recordings.map((record,i)=>compare(original[i],trace(next,record),edit));
+    const trials=recordings.map((record,i)=>compareLanding(original[i],traceLanding(next,record),edit));
     if(trials.some(t=>!t)) continue;
     const rescued=trials.filter(t=>t.rescued).length;
     if(rescued) variants.push({...edit,trials,rescued});
