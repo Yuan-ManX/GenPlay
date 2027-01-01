@@ -372,7 +372,7 @@ export default function ChatPanel({ selectedGenre, request, onBusy, sessionId, o
               message: data.args ? _shortArgs(data.args) : '',
             }]);
           } else if (type==='tool_progress' && data?.tool) {
-            const stage={variants:'试算参数',replays:'核对回放',validation:'复测',rooms:'试走房间',patrols:'复测巡逻路线',courses:'试跑候选赛道'}[data.stage];
+            const stage={campaign:'Agent 试跑',variants:'试算参数',replays:'核对回放',validation:'复测',rooms:'试走房间',patrols:'复测巡逻路线',courses:'试跑候选赛道'}[data.stage];
             if (stage) setStreamTrace(prev=>prev.map(line=>line.tool===data.tool && line.status==='run'
               ? {...line,message:tr(stage)+' '+data.completed+'/'+data.total} : line));
           } else if (type === 'tool_end' && data?.tool) {
