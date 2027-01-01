@@ -80,9 +80,21 @@ You can also turn a recorded run into music. Record at least one second, evolve 
 
 ## Working with GenPlay Agent
 
+### Direct a campaign
+
+Open a saved platformer, shooter or adventure and select **Campaign director**. The agent tries three routes per scene, compares the first visit with a simulated return and preserves authored scene rules. Waves and boss fights get separate rules. A result of 2/3 means two routes triggered the rule on both visits.
+
+1. Select **Preview campaign**. Choose a route, jump to its first trigger or scrub to any frame and select **Play from here**.
+2. Try **Assist** or **Combo challenge** where available. **Edit cues** sets the character, camera, effect and sound timing for that scene. Select **Update campaign plan** to keep your choices.
+3. Preview the updated plan and select **Save as branch**. The agent creates one independent draft. In platformers, **Stage run** shows a complete three-stage route for the selected combination.
+
+To work from your own inputs, record two or three different scenes in one group. Choose **Direct campaign from replays** when at least two scenes qualify. The session keeps derived measurements and rules. Raw inputs expire when the recording window closes. In this mode you can play each scene from its starting point.
+
 **Repair a missed jump.** Choose any of the three stages and record the jump through the fall. The agent can adjust lift timing, crumble time, spring strength or footing on a single island. Choose **Evolve this run** and, when available, **Repair landing from replays**. Compare the new footing, take over before the jump and [test the three-stage route](docs/roadmap.md#2--keep-the-first-jump) before saving a branch.
 
-**Turn a replay into a rule.** Start at a boss or an adventure room. Try a firing lane or a shortcut, compare both visits and [time the character, camera, motion and sound](docs/roadmap.md#5--direct-a-scene). Save the pattern locally to try it in another campaign.
+**Combine replay edits.** Select **Preview together** to try up to three landing changes with one rule and its timing. Compare the first visit with a simulated return, then save the changes in a single new draft. To reopen the recommendation, type `Combine replay edits` in the same session while the original is unchanged.
+
+**Turn a replay into a rule.** Start at a boss or an adventure room. Choose the stage, room or boss the rule applies to. Try a firing lane or a shortcut, compare both visits and [time the character, camera, motion and sound](docs/roadmap.md#5--direct-a-scene). Save the pattern locally to try it in another campaign.
 
 **Compare pacing.** For racing, snake and brick breaker, switch between verified layouts at the same replay frame. When available, shorter and longer options show the mean time for full automatic runs. See the [roadmap and examples](docs/roadmap.md) for the checks behind each option.
 
