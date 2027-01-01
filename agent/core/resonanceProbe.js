@@ -31,30 +31,32 @@ export function campaignInput(genre,s,frame,index) {
 
 // Replays and the worker share the exact controls and seed. For a return
 // rehearsal only the stages lit by this route are carried over in memory.
-export function createPilot(genre,config,seed,index,beacons=[],paths) {
+export function createPilot(genre,config,seed,index,beacons=[],paths,scene={}) {
   let rng=seed>>>0;
   const engine={...getEngine(genre),random() {
     rng=(Math.imul(rng,1664525)+1013904223)>>>0;
     return rng/4294967296;
   }};
   const previous=beacons.length ? {relay:{genre,memory:{runs:1,beacons,paths,history:[]}}} : undefined;
-  const state=engine.init({width:640,height:400},config,undefined,previous);
+  const state=engine.init({width:640,height:400,practice:scene.practice},config,undefined,previous);
   const relay=state.relay;
-  let first=null,steps=0;
+  let first=null,steps=0,hits=0;
   function advance(to) {
     while(steps<Math.min(to,900) && !state.over) {
       const before=relay.clears;
       engine.update(state,campaignInput(genre,state,steps++,index));
-      if(relay.clears>before && (!beacons.length || relay.restored)) first??=steps;
+      if(relay.clears>before && relay.triggerScope===scene.scope && (!beacons.length || relay.triggerRestored)) {
+        first??=steps; hits++;
+      }
     }
-    return {hits:relay.clears,first,frames:steps,lit:relay.lit.slice(),...(relay.paths && {paths:relay.paths})};
+    return {hits,first,frames:steps,lit:relay.lit.slice(),...(relay.paths && {paths:relay.paths})};
   }
   return {advance,state,render:(ctx,tr)=>engine.render(state,ctx,tr)};
 }
 
-function routes(genre,config,seed) {
+function routes(genre,config,seed,scene) {
   return [0,1,2].map(i=>{
-    const run=createPilot(genre,config,seed,i);
+    const run=createPilot(genre,config,seed,i,[],undefined,scene);
     return {result:run.advance(900),stats:run.state.relay.stats};
   });
 }
@@ -84,15 +86,15 @@ function propose(genre,config,seed,runs,matched) {
   }
 }
 
-export function probeResonance(genre,config,seed) {
-  const runs=routes(genre,config,seed);
+export function probeResonance(genre,config,seed,scene={}) {
+  const runs=routes(genre,config,seed,scene);
   const matched=coverage(runs);
   const attempts=runs.map(({result},i)=>{
     const returnFirst=result.lit.length
-      ? createPilot(genre,config,seed,i,result.lit,result.paths).advance(900).first : null;
+      ? createPilot(genre,config,seed,i,result.lit,result.paths,scene).advance(900).first : null;
     return {...result,returnFirst};
   });
-  const alternative=propose(genre,config,seed,runs,matched);
-  return {attempts,matched,returnMatched:attempts.filter(a=>a.returnFirst!==null).length,
+  const alternative=!scene.scope && config.resonance?.chain && propose(genre,config,seed,runs,matched);
+  return {attempts,matched,...(scene.scope && {scene}),returnMatched:attempts.filter(a=>a.returnFirst!==null).length,
     ...(alternative && {alternative})};
 }
