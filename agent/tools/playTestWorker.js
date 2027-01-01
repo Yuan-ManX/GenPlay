@@ -98,7 +98,7 @@ const testMemory = genre === 'weave' && outcome !== 'invalid' &&
 parentPort.postMessage({
   ...(state.phaseRooms ? {guide:runRooms(config)} : {}),
   ...(state.companion ? {companion:{counts:state.companion.counts,first:state.companion.first}} : {}),
-  ...(state.relay?.rule ? {resonance:{...probeResonance(genre,config,seed),chain:state.relay.rule.chain,returnChain:state.relay.rule.returnChain,hits:state.relay.clears,stages:state.relay.lit}} : {}),
+  ...(state.relay?.rule ? {resonance:{...probeResonance(genre,config,seed,{scope:state.relay.rule.scope}),chain:state.relay.rule.chain,returnChain:state.relay.rule.returnChain,hits:state.relay.clears,stages:state.relay.lit}} : {}),
   ...(testMemory ? {returnTrial:rehearseWorld(config)} : {}),
   ...(rules.size ? {ruleHits:[...rules.values()]} : {}),
   ...(voyage.length ? { voyage } : {}),

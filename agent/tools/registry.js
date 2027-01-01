@@ -41,6 +41,7 @@ import { manageAssetTool } from './manageAsset.js';
 import { weaveWorldTool } from './weaveWorld.js';
 import { forgeResonanceTool } from './forgeResonance.js';
 import { compareFeelTool } from './compareFeel.js';
+import { directCampaignTool } from './directCampaign.js';
 import { designLandingTool } from './designLanding.js';
 import { designBoardTool } from './designBoard.js';
 import { designSprintTool } from './designSprint.js';
@@ -136,6 +137,7 @@ export class ToolRegistry {
     this.register(editScriptTool(this.services));
     this.register(manageNpcTool(this.services));
     this.register(manageAssetTool(this.services));
+    this.register(directCampaignTool(this.services));
     this.register(designLandingTool(this.services));
     this.register(designBoardTool(this.services));
     this.register(designSprintTool(this.services));
