@@ -30,9 +30,9 @@ export default function GamePreview({ game, suspended = false, studio, onChapter
   if (!studio) return <PreviewSession roomStart={roomStart} game={game} suspended={suspended} onChapter={onChapter} />;
   return <>
     <PreviewSession game={game} suspended={suspended || !!draft} studio={studio}
-      onTry={(config, startChapter, dashInterval, genre='weave') => {
+      onTry={(config, startChapter, dashInterval, genre='weave',practice) => {
         // No game ID, so this session cannot load or commit world progress.
-        setDraft({ name:tr(genre==='weave'?'航路试演':'试玩分支'), genre, config, startChapter, dashInterval, audio:game.audio, environment:game.environment, vfx:game.vfx });
+        setDraft({ name:tr(genre==='weave'?'航路试演':'试玩分支'), genre, config, startChapter, dashInterval, ...(practice && {practice,trialSeed:42}), audio:game.audio, environment:game.environment, vfx:game.vfx });
         dialog.current.showModal();
       }} />
     <dialog className="weave-dialog" aria-label={draft?.name || tr("航路试演")} ref={dialog} onClose={() => setDraft(null)}>
@@ -184,13 +184,19 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter, roomStart }
       }
       if (!game?.id && Number.isInteger(game?.trialSeed) && supportsTrial(genre)) {
         lane=createLane(genre,game,game.trialSeed);
+        // Re-running the prefix keeps the seeded generator aligned for
+        // subsequent spawns. The preview is private and starts paused.
+        for(const input of game.trialInputs || []) lane.step(input);
       }
       // A handoff is private. Preserve the exact game state, clear
       // the guide's pointer destination, and wait for the player's first input.
-      waitingForInput=!!roomStart && !game?.id && ['adventure','racing','snake','breakout','platformer'].includes(genre) && !lane;
-      const s = waitingForInput ? structuredClone(roomStart)
+      const handoff=!!roomStart && !game?.id && ['adventure','racing','snake','breakout','platformer'].includes(genre) && !lane;
+      waitingForInput=handoff || !!(lane && game.trialInputs);
+      const s = handoff ? structuredClone(roomStart)
         : lane?.state ?? engine.init(field, game?.config || {}, game?.id, previous, game?.startChapter);
       if (waitingForInput) {
+        if (genre==='shooter') s.held=false;
+        if (s.relay) s.relay.sound=null;
         if (genre==='racing') { s._leftLock=false; s._rightLock=false; s.tap=0; }
         if (genre==='snake') s.nextDir=s.dir;
         if (genre==='platformer') { s.held=false; s.player.buffer=0; }
@@ -283,8 +289,10 @@ function PreviewSession({ game, suspended, studio, onTry, onChapter, roomStart }
           }
           if (invincibleRef.current || godmodeRef.current || speedRef.current !== 1) assisted = true;
           if (assisted && s.relay) s.relay.assisted=true;
+          const paths=s.relay?.paths;
           if (lane) lane.step(input);
           else engine.update(s, input);
+          if(composing && !assisted && paths!==s.relay?.paths) setRelay({...s.relay});
           engine.audio?.(s, audio, track);
           if (journeyRecorder?.step(s, input)) setJourney(journeyRecorder.snapshot());
           acc -= step;

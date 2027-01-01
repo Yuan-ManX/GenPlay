@@ -1,8 +1,10 @@
+import { recordingScope, scopeStart } from '../gameplay/practice.js';
+import { sceneTitle } from './CampaignScope.jsx';
 import { sprintSkies, validSprint } from '../gameplay/sprint.js';
 import { BoardDrive, SprintDrive, Replay } from './RouteStudio.jsx';
 import { PatrolEvidence, RoomEvidence, RoomReplay } from './RoomEditor.jsx';
 import { MotionEvidence } from './MotionEditor.jsx';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n/Language.jsx';
 import { api } from '../services/api.js';
@@ -13,7 +15,9 @@ import GamePreview from './GamePreview.jsx';
 import { RuleSummary } from './RuleControls.jsx';
 import { validResonance } from '../gameplay/resonance.js';
 
-export default function PlanRehearsal({branch,sessionId,planId,close,execute,adopt,adoptPatrol}) {
+const CampaignStudio=lazy(()=>import('./CampaignStudio.jsx'));
+
+export default function PlanRehearsal({branch,campaign,revise,sessionId,planId,close,execute,adopt,adoptPatrol}) {
   const tr=useI18n();
   const dialog=useRef(null);
   const [data,setData]=useState(null);
@@ -25,9 +29,14 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
   const study=data?.opening;
   const patrol=data?.patrol;
   const adjusted=view==='patrol';
-  const visit=data && branch?.trials.find(t=>t.returnFirst!=null);
+  const [round,selectRound]=useState(()=>Math.max(0,branch?.trials.findIndex(t=>t.returnFirst!=null) ?? 0));
+  const visit=data && branch?.trials[round];
+  const scope=branch?.rule.scope || data?.scope;
+  const practice=visit?.practice ?? (data && scope && !visit ? scopeStart(data.game.genre,scope) : undefined);
   const returning=view==='return';
   const game=base ? data?.before : data?.game;
+  const phase=recordingScope(game?.genre,practice);
+  const rule=game?.config.stageRules?.[phase] || game?.config.stageRules?.[practice?.stage ?? 1] || game?.config.resonance;
   const config=candidate ? openingConfig(game.config,openingProfiles[study.genre],study.choice.value) : game?.config;
   const routes=data?.boardProof;
   const landing=data?.landingProof;
@@ -47,7 +56,14 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
   },[sessionId,planId]);
   useEffect(()=>{
     if (game) dialog.current.querySelector('canvas')?.focus({preventScroll:true});
-  },[game,view]);
+  },[game,view,round]);
+  if(campaign) return createPortal(<dialog ref={dialog} className="gp-rehearsal director" aria-label={tr('战役导演')} onClose={close}>
+    {error ? <p role="alert">{tr(error)}</p> :
+      <Suspense fallback={<p role="status">{tr('正在试演计划…')}</p>}>
+        {data ? <CampaignStudio {...{data,campaign,close,execute,revise}}/> : <p role="status">{tr('正在试演计划…')}</p>}
+      </Suspense>}
+    {!data && <footer><button onClick={close}>{tr('返回计划')}</button></footer>}
+  </dialog>,document.body);
   return createPortal(<dialog ref={dialog} className="gp-rehearsal" aria-label={tr('试玩完整计划')} onClose={close}>
     <header>
       <strong>{tr('试玩完整计划')}</strong>
@@ -59,12 +75,19 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
         {data.sprintProof && <button aria-pressed={view==='sprint'} onClick={()=>setView('sprint')}>{tr('赛道试跑')}</button>}
         {check?.guide && <button aria-pressed={view==='rooms'} onClick={()=>setView('rooms')}>{tr('路线试演')}</button>}
         {patrol && <button aria-pressed={adjusted} onClick={()=>setView('patrol')}>{tr('调整后路线')}</button>}
-        {visit && <button aria-pressed={returning} onClick={()=>setView('return')}>{tr('模拟重访')}</button>}
+        {visit && <button disabled={!visit.lit.length} aria-pressed={returning} onClick={()=>setView('return')}>{tr('模拟重访')}</button>}
         {study?.choice && <button aria-pressed={candidate} onClick={()=>setView('candidate')}>{tr('试玩开局建议')}</button>}
       </div>}
       <button aria-label={tr('关闭')} onClick={close}>✕</button>
     </header>
     {error ? <p role="alert">{tr(error)}</p> : !game ? <p role="status">{tr('正在试演计划…')}</p> : <>
+      {visit && ['plan','return','before'].includes(view) && <div className="round-picker">
+        {branch.trials.map((t,i)=><button key={t.seed} aria-pressed={round===i} onClick={()=>{
+          selectRound(i);
+          if(returning && !t.lit.length) setView('plan');
+        }}>{tr('第 {n} 局',{n:i+1})} · {sceneTitle(game.genre,config,recordingScope(game.genre,t.practice) ||
+          (game.genre==='shooter'?'1.wave':'1'),tr)}</button>)}
+      </div>}
       {patrol && !base && <PatrolEvidence change={patrol.change}/>}
       {view==='landing' ? <Replay game={game} run={landing}/> :
       view==='board' ? <BoardDrive game={game} proof={routes}/> :
@@ -72,7 +95,7 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
       view==='rooms' || adjusted ? <RoomReplay key={view}
         config={adjusted ? {...config,phaseRooms:patrol.rooms} : config}
         guide={adjusted ? patrol.guide : check.guide}/> :
-      <GamePreview key={view} game={{...game,config,practice:visit?.practice,trialSeed:visit?.seed ?? check?.seed,beacons:returning ? visit.lit : undefined,paths:returning ? visit.paths : undefined}}/>}
+      <GamePreview key={view+round} game={{...game,config,practice,trialSeed:visit?.seed ?? check?.seed,beacons:returning ? visit.lit : undefined,paths:returning ? visit.paths : undefined}}/>}
       <div className="gp-rehearsal-stats">
         {game.theme?.name && <strong>{tr(game.theme.name)}</strong>}
         {track && <><strong>{tr(sprintSkies[track.sky])}</strong>
@@ -82,7 +105,7 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
         {game.genre!=='racing' && Number.isFinite(config?.player?.speed) && <span>{tr('移速')} {config.player.speed}</span>}
         {Number.isFinite(game.config?.enemy?.speed) && <span>{tr('敌人速度')} {game.config.enemy.speed}</span>}
       </div>
-      {validResonance(game.genre,game.config?.resonance) && <RuleSummary genre={game.genre} rule={game.config.resonance}/>}
+      {validResonance(game.genre,rule) && <RuleSummary genre={game.genre} config={config} rule={rule}/>}
       {!base && study && <OpeningStudy study={study}/>}
       {view==='plan' && check && <div className="gp-rehearsal-stats">
         {landing && <strong>{tr('三关无伤通过')} · {(landing.frames/60).toFixed(2)}s</strong>}
@@ -94,7 +117,7 @@ export default function PlanRehearsal({branch,sessionId,planId,close,execute,ado
         <span>{tr('得分')} {check.score}</span>
         <RoomEvidence guide={check.guide}/>
         <MotionEvidence report={check.companion}/>
-        {check.resonance && <span>{tr('试跑触发')} {check.resonance.matched}/3</span>}
+        {check.resonance && !scope && <span>{tr('试跑触发')} {check.resonance.matched}/3</span>}
         {check.issues.map((issue,i)=><span key={i} role="alert">{issue}</span>)}
       </div>}
     </>}

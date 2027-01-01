@@ -78,10 +78,36 @@ function markLedge(ctx,state,side,at,option,trial) {
   ctx.restore();
 }
 
-export function LandingComparison({game,evolution,review,back}) {
+export function RepairPicker({landings,selected,change}) {
+  const tr=useI18n();
+  const groups={};
+  for(const edit of landings) (groups[edit.stage+'.'+edit.platform] ??= []).push(edit);
+  return <div className="repair-picker">
+    <strong>{tr('合并落点')} <span>{selected.length} / 3</span></strong>
+    {Object.entries(groups).sort(([a],[b])=>Number(a)-Number(b)).map(([key,options])=>{
+      const {stage,platform}=options[0];
+      const chosen=selected.find(i=>options.includes(landings[i]));
+      return <label key={key}>
+        <span>{tr(mountainNames[stage-1])} · {tr('落点 {n}',{n:platform})}</span>
+        <select value={chosen ?? ''} disabled={chosen==null && selected.length>=3} onChange={e=>{
+          const next=selected.filter(i=>i!==chosen);
+          if(e.target.value) next.push(Number(e.target.value));
+          change(next);
+        }}>
+          <option value="">{tr('保持原样')}</option>
+          {options.map(o=><option key={landings.indexOf(o)} value={landings.indexOf(o)}>
+            {tr(names[o.mechanic])} {amount(o,tr)}{o.addFlag?' + '+tr('检查点'):''}
+          </option>)}
+        </select>
+      </label>;
+    })}
+  </div>;
+}
+
+export function LandingComparison({game,evolution,review,back,compose,initial=0}) {
   const tr=useI18n();
   const {landings,recordings}=evolution;
-  const [choice,select]=useState(0);
+  const [choice,select]=useState(initial);
   const option=landings[choice];
   const [index,choose]=useState(()=>option.trials.findIndex(t=>t.rescued));
   const trial=option.trials[index];
@@ -116,6 +142,7 @@ export function LandingComparison({game,evolution,review,back}) {
       overlay={(...args)=>markLedge(...args,option,trial)}/>
     <div className="trial-actions">
       <button className="btn-ghost" onClick={back}>{tr('返回回放')}</button>
+      {compose && <button className="btn-ghost" onClick={()=>compose(choice)}>{tr('加入实玩分支')} →</button>}
       <button className="btn-primary" disabled={!review} onClick={()=>review(choice)}>{tr('生成待确认计划')}</button>
     </div>
   </div>;
